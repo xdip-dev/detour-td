@@ -238,3 +238,12 @@ form label { display: block; color: #c0cbb8; font-size: .77rem; font-weight: 700
   .board-title h2 { font-size: .89rem; }
   .board-heading-icon { width: 30px; height: 30px; }
 }
+
+.session-hud { display: flex; flex-wrap: wrap; gap: 12px; padding: 14px 20px; border-top: 1px solid #3a4533; color: #e0f898; }
+.result-panel { padding: 20px; background: #263221; border-block: 1px solid #8ca560; }
+.result-panel p { line-height: 1.7; }
+.speed-controls { display: flex; gap: 8px; margin-top: 12px; }
+.speed-controls [aria-pressed="true"] { color: #e0f898; border-color: #e0f898; }
+.tower-freeze .tower-swatch { background: #77ccff; }
+button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
+.wave-description small { display: block; }

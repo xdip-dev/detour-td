@@ -1,0 +1,233 @@
+import { describe, expect, it } from 'vitest';
+import { ECONOMY, GAME, MONSTERS, SIMULATION, TOWERS, WAVES, waveSchedule } from '../src/game/config';
+import { generateMap } from '../src/game/generation';
+import type { MazeMap } from '../src/game/grid';
+import { MazeWorld } from '../src/game/world';
+
+function map(length = 80): MazeMap {
+  return { width: length, height: 3, seed: 'test', version: 1, terrain: new Set([length * 3 - 1]),
+    spawn: 0, checkpoints: [length - 3, length - 2, length - 1], exit: length * 2 - 1 };
+}
+function steps(world: MazeWorld, n: number) { for (let i = 0; i < n; i++) world.step(); }
+function finish(world: MazeWorld) {
+  for (let i = 0; i < 30000 && world.stats().phase === 'wave'; i++) world.step();
+  expect(world.stats().phase).not.toBe('wave');
+}
+// Isolated combat fixtures put enemies at exact positions and HP to test boundary rules.
+// The public command/step API still drives all gameplay under test.
+type Internals = {
+  tick: number; lives: number; pending: number;
+  enemies: { id: number; kind: 'heavy'; hp: number; cell: number; nextCell?: number; progress: number; nextCheckpoint: number; previous: { x: number; y: number }; slowedUntil: number }[];
+  towers: Map<number, { kind: keyof typeof TOWERS; readyAt: number }>;
+};
+function state(world: MazeWorld) { return world as unknown as Internals; }
+function enemy(id: number, x: number, hp = 35) {
+  return { id, kind: 'heavy' as const, hp, cell: x, progress: 0, nextCheckpoint: 0, previous: { x, y: 0 }, slowedUntil: 0 };
+}
+function combat(kind: keyof typeof TOWERS) {
+  const world = new MazeWorld(map());
+  expect(world.dispatch({ type: 'place', cell: 81, tower: kind })).toBe('ok');
+  world.dispatch({ type: 'start-wave' });
+  world.step();
+  state(world).enemies = [];
+  state(world).towers.get(81)!.readyAt = 0;
+  return world;
+}
+
+describe('solo lifecycle', () => {
+  it('locks every edit immediately, during gaps and while no steps run (pause)', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 81, tower: 'long' });
+    world.dispatch({ type: 'start-wave' });
+    for (const advance of [0, 1, 1]) {
+      steps(world, advance);
+      const before = world.stats(), nav = world.navigation, terrain = world.map, revision = world.revision;
+      for (const type of ['place', 'remove', 'break-rock'] as const) {
+        expect(world.preview(type, 81)).toBe('locked');
+        expect(world.dispatch({ type, cell: 81 })).toBe('locked');
+      }
+      expect(world.stats()).toEqual(before);
+      expect(world.navigation).toBe(nav);
+      expect(world.map).toBe(terrain);
+      expect(world.revision).toBe(revision);
+      expect(world.towerAt(81)).toBe('long');
+      state(world).enemies = []; // An interval with no active enemies must remain locked.
+    }
+  });
+
+  it('preserves the layout between waves, awards once, and freezes defeat without a reward', () => {
+    const world = new MazeWorld(map(8));
+    world.dispatch({ type: 'place', cell: 16 });
+    world.dispatch({ type: 'start-wave' });
+    finish(world);
+    expect(world.stats()).toMatchObject({ phase: 'preparation', lives: 2, completed: 1, finished: 8, gold: 59 });
+    const before = world.stats(); steps(world, 100);
+    expect(world.stats()).toEqual(before);
+    expect(world.dispatch({ type: 'remove', cell: 16 })).toBe('ok');
+    world.dispatch({ type: 'start-wave' }); finish(world);
+    expect(world.stats()).toMatchObject({ phase: 'defeat', lives: 0, completed: 1, finished: 10, gold: 60 });
+    const final = world.stats(); steps(world, 100);
+    expect(world.dispatch({ type: 'start-wave' })).toBe(false);
+    expect(world.dispatch({ type: 'place', cell: 16 })).toBe('locked');
+    expect(world.stats()).toEqual(final);
+  });
+
+  it('restores rocks, budget, navigation, counters and cooldowns without auto-launch', () => {
+    const original = map(); const world = new MazeWorld(original);
+    world.dispatch({ type: 'break-rock', cell: 239 });
+    world.dispatch({ type: 'place', cell: 81, tower: 'freeze' });
+    world.dispatch({ type: 'place', cell: 82 });
+    world.dispatch({ type: 'start-wave' }); steps(world, 60);
+    expect(world.stats().damage).toBeGreaterThan(0);
+    world.dispatch({ type: 'restart-waves' });
+    expect(world.stats()).toEqual(new MazeWorld(original).stats());
+    expect(world.map).toEqual(original);
+    expect(world.obstacles.size).toBe(0);
+    expect(world.towerAt(81)).toBeUndefined();
+    expect(world.enemyViews()).toEqual([]);
+    steps(world, 100); expect(world.stats().wave).toBe(0);
+    world.dispatch({ type: 'start-wave' }); world.step();
+    expect(world.enemyViews()[0]).toMatchObject({ id: 0, hp: MONSTERS.standard.hp, slowed: false });
+  });
+
+  it('wins only after all five complete, with defeat taking priority on the last escape', () => {
+    for (const survives of [true, false]) {
+      const world = new MazeWorld(map(8));
+      const total = WAVES.reduce((sum, wave) => sum + waveSchedule(wave).length, 0);
+      state(world).lives = total + (survives ? 1 : 0);
+      for (let i = 0; i < 5; i++) {
+        expect(world.dispatch({ type: 'start-wave' })).toBe(true);
+        finish(world);
+      }
+      expect(world.stats()).toMatchObject({ phase: survives ? 'victory' : 'defeat', completed: survives ? 5 : 4,
+        gold: ECONOMY.startingGold + ECONOMY.waveReward * (survives ? 5 : 4) });
+      const result = world.stats(); steps(world, 300);
+      expect(world.stats()).toEqual(result);
+      expect(world.dispatch({ type: 'start-wave' })).toBe(false);
+      world.dispatch({ type: 'restart-waves' });
+      expect(world.stats().lives).toBe(GAME.startingLives);
+    }
+  });
+});
+
+describe('useful damage and tower roles', () => {
+  it('caps overkill across multiple towers and pays each kill once', () => {
+    const world = combat('long');
+    state(world).towers.set(82, { kind: 'long', readyAt: 0 });
+    state(world).enemies = [enemy(100, 1, 0.5)];
+    const before = world.stats();
+    expect(world.step()).toHaveLength(1);
+    expect(world.stats().damage - before.damage).toBe(0.5);
+    expect(world.stats().gold - before.gold).toBe(1);
+    expect(world.stats().killed - before.killed).toBe(1);
+  });
+
+  it('explodes around the target, hits each living victim once and includes victims outside tower range', () => {
+    const world = combat('short');
+    state(world).enemies = [enemy(100, 2, 2), enemy(101, 3, 2), enemy(102, 4, 20)];
+    const before = world.stats();
+    expect(world.step()).toHaveLength(1);
+    expect(world.stats().damage - before.damage).toBe(4);
+    expect(world.stats().killed - before.killed).toBe(2);
+    expect(world.enemyViews()).toMatchObject([{ id: 102, hp: 20 }]);
+  });
+
+  it('reports simultaneous escapes and kills separately, and stops before attacking on lethal escape', () => {
+    for (const lives of [1, 2]) {
+      const world = combat('long');
+      state(world).lives = lives;
+      state(world).enemies = [
+        { ...enemy(100, 79), nextCheckpoint: 3, nextCell: 159, progress: 0.99 },
+        enemy(101, 1, 0.5),
+      ];
+      const before = world.stats(); world.step();
+      expect(world.combatOutcomes.map(e => e.escaped)).toEqual(lives === 1 ? [true] : [true, false]);
+      expect(world.stats().damage - before.damage).toBe(lives === 1 ? 0 : 0.5);
+      expect(world.stats().gold - before.gold).toBe(lives === 1 ? 0 : 1);
+    }
+  });
+
+  it('multishot chooses two distinct targets', () => {
+    const world = combat('dual');
+    state(world).enemies = [enemy(100, 1), enemy(101, 2), enemy(102, 3)];
+    const shots = world.step();
+    expect(shots).toHaveLength(2);
+    expect(shots[0].target).not.toEqual(shots[1].target);
+    expect(world.enemyViews().map(e => e.hp)).toEqual([32, 32, 35]);
+  });
+
+  it('refreshes a nonstacking slow, expires exactly, and does not alter spawns', () => {
+    const world = combat('freeze');
+    state(world).enemies = [enemy(100, 1, 100)];
+    world.step();
+    const base = MONSTERS.heavy.cellsPerSecond / SIMULATION.tickRate;
+    let previous = world.enemyViews()[0].x;
+    world.step();
+    expect(world.enemyViews()[0].x - previous).toBeCloseTo(base * 0.65);
+    state(world).towers.get(81)!.readyAt = 0;
+    const oldExpiry = state(world).enemies[0].slowedUntil;
+    world.step();
+    expect(state(world).enemies[0].slowedUntil).toBe(oldExpiry + 2);
+    state(world).towers.clear();
+    const expires = state(world).enemies[0].slowedUntil;
+    while (state(world).tick < expires - 1) {
+      previous = world.enemyViews()[0].x; world.step();
+      expect(world.enemyViews()[0].x - previous).toBeCloseTo(base * 0.65);
+    }
+    previous = world.enemyViews()[0].x; world.step();
+    expect(world.enemyViews()[0].slowed).toBe(false);
+    expect(world.enemyViews()[0].x - previous).toBeCloseTo(base);
+    expect(world.stats().waiting).toBe(WAVES[0].groups[0].count - 2);
+  });
+
+  it('keeps damage to escaped enemies in the final score', () => {
+    const world = combat('long');
+    state(world).enemies = [enemy(100, 1)];
+    world.step(); const damage = world.stats().damage;
+    state(world).towers.clear(); finish(world);
+    expect(world.stats().finished).toBeGreaterThan(0);
+    expect(world.stats().damage).toBe(damage);
+  });
+});
+
+describe('schedule and determinism', () => {
+  it('has exactly five waves and an explicitly interleaved finale', () => {
+    expect(WAVES).toHaveLength(5);
+    expect(WAVES.map(w => waveSchedule(w).length)).toEqual([8, 12, 10, 24, 36]);
+    expect(waveSchedule(WAVES[4]).slice(0, 6)).toEqual([
+      { monster: 'standard', tick: 0 }, { monster: 'fast', tick: 12 }, { monster: 'heavy', tick: 24 },
+      { monster: 'standard', tick: 36 }, { monster: 'fast', tick: 48 }, { monster: 'heavy', tick: 60 },
+    ]);
+    const world = new MazeWorld(map(8)); state(world).lives = 200;
+    for (const wave of WAVES) {
+      world.dispatch({ type: 'start-wave' });
+      for (let tick = 0; tick <= waveSchedule(wave).at(-1)!.tick; tick++) {
+        world.step();
+        expect(world.stats().waiting).toBe(waveSchedule(wave).filter(s => s.tick > tick).length);
+      }
+      expect(world.stats().phase).toBe('wave'); finish(world);
+    }
+  });
+
+  it('same seed and commands yield the same result with single or paired steps and pauses', () => {
+    const run = (speed: number) => {
+      const world = new MazeWorld(generateMap('LIME-019'));
+      for (const kind of ['long', 'dual', 'freeze', 'short'] as const) {
+        for (let cell = 0; cell < 432; cell++) {
+          if (world.preview('place', cell, kind) === 'ok') { world.dispatch({ type: 'place', cell, tower: kind }); break; }
+        }
+      }
+      while (world.stats().phase === 'preparation') {
+        world.dispatch({ type: 'start-wave' });
+        let limit = 30000;
+        while (world.stats().phase === 'wave' && limit-- > 0) {
+          const paused = world.stats(); expect(world.stats()).toEqual(paused);
+          steps(world, speed);
+        }
+        expect(limit).toBeGreaterThan(0);
+      }
+      return world.stats();
+    };
+    expect(run(2)).toEqual(run(1));
+  });
+});

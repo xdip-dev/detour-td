@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import { DEFAULT_SEED, ECONOMY, GENERATOR_VERSION, MONSTERS, TOWERS, TOWER_REFUND, WAVES } from '../game/config';
+import { DEFAULT_SEED, ECONOMY, GENERATOR_VERSION, MONSTERS, TOWERS, TOWER_REFUND, WAVES, waveSchedule } from '../game/config';
 import type { MonsterKind, TowerKind } from '../game/config';
 import { generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
@@ -11,8 +11,8 @@ import type { BuildTool } from '../rendering/mazeScene';
 
 const SEED_LIMIT = 60;
 const DEFAULT_HINT = 'Placez vos murs et vos tours, puis lancez la première vague.';
-const TOWER_LABELS: Record<TowerKind, string> = { short: 'Courte portée', dual: 'Double tir', long: 'Longue portée' };
-const TOWER_KINDS: readonly TowerKind[] = ['short', 'dual', 'long'];
+const TOWER_LABELS: Record<TowerKind, string> = { short: 'Explosion', dual: 'Multishot', long: 'Tir précis', freeze: 'Gel' };
+const TOWER_KINDS: readonly TowerKind[] = ['long', 'dual', 'freeze', 'short'];
 const TOOL_TABS = [
   { id: 'construction', label: 'Construction' },
   { id: 'skill', label: 'Skill' },
@@ -21,6 +21,7 @@ type ToolTab = typeof TOOL_TABS[number]['id'];
 const MONSTER_LABELS: Record<MonsterKind, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides' };
 const format = new Intl.NumberFormat('fr-FR');
 const EDIT_FEEDBACK: Record<Exclude<EditResult, 'ok'>, string> = {
+  locked: 'Construction disponible entre les vagues.',
   bounds: 'Cette case est hors de la carte.',
   terrain: 'Cette case contient un rocher. Utilisez « Casser un rocher » dans Skill.',
   'no-rock': 'Choisissez une case avec un rocher.',
@@ -93,17 +94,21 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const [rockToolSelected, setRockToolSelected] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
   const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState<1 | 2>(1);
   const [stats, setStats] = useState(() => world.stats());
   const [status, setStatus] = useState({ text: hint, invalid: hint !== DEFAULT_HINT });
   const [baseDistance] = useState(world.navigation.distance);
   const distance = world.navigation.distance;
   const { map } = world;
-  const waveInProgress = stats.active + stats.waiting > 0;
+  const waveInProgress = stats.phase === 'wave';
+  const locked = stats.phase !== 'preparation';
+  const ended = stats.phase === 'victory' || stats.phase === 'defeat';
   const nextWave = WAVES[stats.wave];
   const tool = toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : null;
 
   function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (waveInProgress) return;
     const value = draft.trim();
     if (!value) {
       setStatus({ text: 'Saisissez une seed ou tirez-en une au hasard.', invalid: true });
@@ -113,6 +118,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   }
 
   function randomSeed() {
+    if (waveInProgress) return;
     const [value] = crypto.getRandomValues(new Uint32Array(1));
     onGenerate(`LAB-${value.toString(36).toUpperCase().padStart(7, '0')}`);
   }
@@ -176,7 +182,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     setStats(world.stats());
     setPaused(false);
     setStatus({
-      text: `Vague ${stats.wave + 1} lancée. ${nextWave.count} monstres se dirigent vers la première balise.`,
+      text: `Vague ${stats.wave + 1} lancée. ${waveSchedule(nextWave).length} monstres se dirigent vers la première balise.`,
       invalid: false,
     });
   }
@@ -185,7 +191,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     world.dispatch({ type: 'restart-waves' });
     setStats(world.stats());
     setPaused(false);
-    setStatus({ text: 'Vague 1 relancée. Vos constructions sont en place.', invalid: false });
+    setStatus({ text: 'Nouvelle partie : terrain, or et vies restaurés. Préparez la vague 1.', invalid: false });
   }
 
   return (
@@ -204,7 +210,16 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           </button>
         </div>
         <p className="sr-only" id="grid-instructions">Utilisez les flèches pour choisir une case, puis Entrée pour appliquer l’outil sélectionné.</p>
-        <MazeBoard world={world} tool={tool} showRoute={showRoute} paused={paused} onEdit={edit} onStats={setStats} />
+        <div className="session-hud" aria-live="polite">
+          <strong>{stats.phase === 'preparation' ? 'Préparation' : stats.phase === 'wave' ? paused ? 'Combat en pause' : 'Combat' : stats.phase === 'victory' ? 'Victoire' : 'Défaite'}</strong>
+          <span>{stats.lives} vies</span><span>{stats.gold} or</span><span>{stats.phase === 'preparation' ? `Prochaine vague ${stats.wave + 1}` : `Vague ${stats.wave}`} / {WAVES.length}</span><span>{stats.damage} dégâts utiles</span>
+        </div>
+        {ended && <section className="result-panel" aria-label="Bilan final">
+          <h2>{stats.phase === 'victory' ? 'Victoire !' : 'Défaite'}</h2>
+          <p>{stats.completed} / 5 vagues terminées · {stats.damage} dégâts utiles · {stats.killed} éliminations · {stats.finished} échappés · {stats.lives} vies restantes</p>
+          <button className="primary" onClick={restartWaves}>Rejouer la même seed</button>
+        </section>}
+        <MazeBoard speed={speed} locked={locked} world={world} tool={tool} showRoute={showRoute} paused={paused} onEdit={edit} onStats={setStats} />
         <ul className="legend" aria-label="Légende">
           <li><span className="legend-spawn">▶</span> Départ</li>
           <li><span className="legend-check">1</span> Balise</li>
@@ -215,7 +230,9 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <li><span className="legend-enemy">··</span> Monstre</li>
         </ul>
         <div className={`feedback${status.invalid ? ' invalid' : ''}`} role="status">
-          <Icon name="hint" size={16} /><span>{status.text}</span>
+          <Icon name="hint" size={16} /><span>{status.text.startsWith('Vague ') && stats.phase !== 'wave'
+            ? ended ? 'Partie terminée. Consultez votre bilan ou rejouez la même seed.' : 'Vague terminée. Réorganisez votre défense avant de lancer la suivante.'
+            : status.text}</span>
         </div>
       </section>
 
@@ -225,11 +242,11 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <form onSubmit={generate}>
             <label htmlFor="seed">Seed de la carte</label>
             <div className="seed-row">
-              <input id="seed" type="text" value={draft} maxLength={SEED_LIMIT} spellCheck={false} autoComplete="off" onChange={(event) => setDraft(event.target.value)} />
-              <button type="button" className="icon-btn" onClick={randomSeed} title="Seed aléatoire" aria-label="Seed aléatoire"><Icon name="random" /></button>
+              <input disabled={waveInProgress} id="seed" type="text" value={draft} maxLength={SEED_LIMIT} spellCheck={false} autoComplete="off" onChange={(event) => setDraft(event.target.value)} />
+              <button type="button" className="icon-btn" onClick={randomSeed} disabled={waveInProgress} title="Seed aléatoire" aria-label="Seed aléatoire"><Icon name="random" /></button>
               <button type="button" className="icon-btn" onClick={copySeed} title="Copier le lien de la carte" aria-label="Copier le lien de la carte"><Icon name="link" /></button>
             </div>
-            <button className="secondary generate" type="submit">Générer la carte <Icon name="arrow" size={16} /></button>
+            <button className="secondary generate" type="submit" disabled={waveInProgress}>Générer la carte <Icon name="arrow" size={16} /></button>
           </form>
         </section>
 
@@ -246,23 +263,26 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             </div>
             <output className="gold-balance" aria-label="Or disponible">{stats.gold} or</output>
           </div>
+          <p className="panel-hint" role="status">{locked ? ended ? 'Partie terminée. Rejouez pour construire.' : 'Construction disponible entre les vagues' : 'Préparez votre défense, puis lancez la prochaine vague.'}</p>
           <div id="construction-panel" role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
             <div className="tool-picker" role="group" aria-label="Outil de construction">
-              <button type="button" aria-pressed={constructionTool === 'place'} onClick={() => setConstructionTool('place')}>
+              <button type="button" disabled={locked} aria-pressed={constructionTool === 'place'} onClick={() => setConstructionTool('place')}>
                 <Icon name="block" size={16} /> Mur <span className="build-cost">{ECONOMY.wallCost} or</span>
               </button>
-              <button type="button" aria-pressed={constructionTool === 'remove'} onClick={() => setConstructionTool('remove')}><Icon name="remove" size={16} /> Retirer</button>
+              <button type="button" disabled={locked} aria-pressed={constructionTool === 'remove'} onClick={() => setConstructionTool('remove')}><Icon name="remove" size={16} /> Retirer</button>
             </div>
             <div className="tower-picker" role="group" aria-label="Type de tour">
               {TOWER_KINDS.map((kind) => {
                 const tower = TOWERS[kind];
                 return (
-                  <button className={`tower-option tower-${kind}`} key={kind} type="button" aria-pressed={constructionTool === kind}
+                  <button className={`tower-option tower-${kind}`} key={kind} type="button" disabled={locked} aria-pressed={constructionTool === kind}
                     onClick={() => setConstructionTool(kind)}>
                     <span className="tower-swatch" />
                     <span className="tower-copy">
                       <strong>{TOWER_LABELS[kind]}</strong>
                       <small>{tower.range} cases · {tower.damage} dégâts · {tower.targets} {tower.targets > 1 ? 'cibles' : 'cible'} · {format.format(tower.shotsPerSecond)} tir/s</small>
+                      {kind === 'freeze' && <small>Ralentit de {TOWERS.freeze.slowFraction * 100} % pendant {TOWERS.freeze.slowSeconds} s, sans cumul</small>}
+                      {kind === 'short' && <small>Explosion : rayon de {TOWERS.short.blastRadius} case, toutes les cibles</small>}
                     </span>
                     <span className="build-cost">{ECONOMY.towerCost} or</span>
                   </button>
@@ -272,7 +292,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             <p className="panel-hint">Survolez la carte pour voir la portée. Retirer ou clic droit · Mur +{ECONOMY.wallRefund} or · Tour +{TOWER_REFUND} or.</p>
           </div>
           <div id="skill-panel" role="tabpanel" aria-labelledby="skill-tab" hidden={toolTab !== 'skill'}>
-            <button className="secondary skill-action" type="button" aria-pressed={rockToolSelected}
+            <button className="secondary skill-action" type="button" disabled={locked} aria-pressed={rockToolSelected}
               onClick={() => setRockToolSelected(!rockToolSelected)}>
               Casser un rocher <span className="build-cost">{ECONOMY.rockRemovalCost} or</span>
             </button>
@@ -286,32 +306,31 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
         <section className="tool-panel">
           <div className="panel-heading">
             <span className="section-index">03</span><h2>Vagues</h2>
-            <button type="button" className="secondary restart-waves" onClick={restartWaves} disabled={stats.wave === 0}
-              title="Repartir de la vague 1 en gardant les constructions et l’or">
-              <Icon name="restart" size={15} /> Relancer
+            <button type="button" className="secondary restart-waves" onClick={restartWaves}
+              title="Réinitialiser entièrement la partie sur cette seed">
+              <Icon name="restart" size={15} /> {waveInProgress ? 'Recommencer la partie' : 'Rejouer la même seed'}
             </button>
           </div>
           <div className="simulation-actions">
-            <button type="button" className="primary" onClick={launchWave} disabled={waveInProgress || !nextWave}>
+            <button type="button" className="primary" onClick={launchWave} disabled={locked || !nextWave}>
               <Icon name="play" size={16} />
-              {waveInProgress ? `Vague ${stats.wave} en cours` : nextWave ? `Lancer la vague ${stats.wave + 1}` : 'Vagues terminées'}
+              {ended ? 'Partie terminée' : waveInProgress ? `Vague ${stats.wave} en cours` : nextWave ? `Lancer la vague ${stats.wave + 1}` : 'Vagues terminées'}
             </button>
             <button type="button" className="icon-btn pause" onClick={() => setPaused(!paused)} disabled={!waveInProgress}
               title={paused ? 'Reprendre' : 'Mettre en pause'} aria-label={paused ? 'Reprendre' : 'Mettre en pause'}>
               <Icon name={paused ? 'play' : 'pause'} />
             </button>
           </div>
+          <div className="speed-controls" role="group" aria-label="Vitesse du combat">{([1, 2] as const).map(value => <button key={value} className="secondary" aria-pressed={speed === value} onClick={() => setSpeed(value)}>×{value}</button>)}</div>
           <p className="wave-rewards">+{ECONOMY.killReward} or par élimination · +{ECONOMY.waveReward} or par vague terminée</p>
           <ol className="wave-list" aria-label="Programme des vagues">
             {WAVES.map((wave, index) => {
-              const monster = MONSTERS[wave.monster];
               const inProgress = waveInProgress && stats.wave === index + 1;
               return (
-                <li className={`wave-option monster-${wave.monster}`} key={wave.monster} aria-current={inProgress ? 'step' : undefined}>
-                  <span className="tower-swatch" />
+                <li className="wave-option" key={index} aria-current={inProgress ? 'step' : undefined}>
                   <span className="wave-description">
-                    <strong>{index + 1}. {MONSTER_LABELS[wave.monster]} × {wave.count}</strong>
-                    <small>{monster.hp} PV · {monster.cellsPerSecond} cases/s · {wave.spacing} {wave.spacing === 1 ? 'case' : 'cases'} d’écart</small>
+                    <strong>{index + 1}. {index < stats.completed ? '✓ ' : ''}{wave.groups.map(group => `${MONSTER_LABELS[group.monster]} × ${group.count}`).join(' + ')}</strong>
+                    {wave.groups.map(group => <small key={group.monster}>{MONSTER_LABELS[group.monster]} : {MONSTERS[group.monster].hp} PV · {MONSTERS[group.monster].cellsPerSecond} cases/s</small>)}
                   </span>
                 </li>
               );

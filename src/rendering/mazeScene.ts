@@ -10,13 +10,13 @@ const HALF = TILE / 2;
 const TICK_MS = 1000 / SIMULATION.tickRate;
 const SEGMENT_COLORS = [0x88cbb9, 0xc9e77c, 0xe6cf78, 0xebac81];
 const MARKERS = { spawn: 0x8fe5d6, checkpoint: 0xe0f898, exit: 0xffb48a };
-const TOWER_COLORS: Record<TowerKind, number> = { short: 0xffaa72, dual: 0x8de1f1, long: 0xc7a3f7 };
+const TOWER_COLORS: Record<TowerKind, number> = { freeze: 0x77ccff, short: 0xffaa72, dual: 0x8de1f1, long: 0xc7a3f7 };
 const MONSTER_STYLE: Record<MonsterKind, { color: number; size: number }> = {
   heavy: { color: 0xd0b2fb, size: 10 },
   standard: { color: 0xf3bd78, size: 8 },
   fast: { color: 0xa4e7a1, size: 6 },
 };
-const SHOT_TICKS = 4;
+const SHOT_TICKS = 8;
 
 export type BuildTool = EditTool | TowerKind;
 
@@ -25,6 +25,7 @@ export interface BoardControls {
   readonly tool: BuildTool | null;
   readonly showRoute: boolean;
   readonly paused: boolean;
+  readonly speed: 1 | 2;
 }
 
 export function mountMaze(
@@ -51,6 +52,7 @@ export function mountMaze(
     private stats = world.stats();
     private accumulator = 0;
     private elapsedTicks = 0;
+    private outcomes: { point: Point; escaped: boolean; expiresAt: number }[] = [];
     private shots: { shot: Shot; expiresAt: number }[] = [];
 
     create(): void {
@@ -93,14 +95,19 @@ export function mountMaze(
         this.accumulator = 0;
         this.elapsedTicks = 0;
         this.shots = [];
+        this.outcomes = [];
         this.combat.clear();
       }
       let stepped = false;
       if (!settings.paused) {
-        this.accumulator += Math.min(delta, 100);
+        this.accumulator += Math.min(delta, 100) * settings.speed;
         while (this.accumulator >= TICK_MS) {
           this.elapsedTicks++;
-          for (const shot of world.step()) {
+          const shots = world.step();
+          for (const outcome of world.combatOutcomes) {
+            this.outcomes.push({ ...outcome, expiresAt: this.elapsedTicks + 12 });
+          }
+          for (const shot of shots) {
             this.shots.push({ shot, expiresAt: this.elapsedTicks + SHOT_TICKS });
           }
           this.accumulator -= TICK_MS;
@@ -117,7 +124,7 @@ export function mountMaze(
 
       const hasEnemies = this.stats.active > 0;
       if (hasEnemies || this.actors.commandBuffer.length > 0) this.drawEnemies(this.accumulator / TICK_MS);
-      if (this.shots.length > 0) this.drawShots();
+      if (this.shots.length > 0 || this.outcomes.length > 0 || this.combat.commandBuffer.length > 0) this.drawShots();
 
       const moved = settings.hover !== this.lastControls?.hover || settings.tool !== this.lastControls?.tool;
       const movingEnemy = settings.hover !== null && hasEnemies && !settings.paused && time - this.lastPreviewAt >= 100;
@@ -203,6 +210,7 @@ export function mountMaze(
         const x = Math.round(enemy.x * TILE + HALF);
         const y = Math.round(enemy.y * TILE + HALF);
         const { color, size } = MONSTER_STYLE[enemy.kind];
+        if (enemy.slowed) g.lineStyle(2, 0x77ccff, 0.9).strokeCircle(x, y, size + 5);
         g.fillStyle(0x14131b, 0.72).fillRect(x - size, y + 3, size * 2, 6);
         g.fillStyle(color).fillRect(x - size, y - 6, size * 2, 11).fillRect(x - size + 3, y - 8, size * 2 - 6, 3);
         g.fillStyle(0x2b223c).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
@@ -214,6 +222,13 @@ export function mountMaze(
 
     private drawShots(): void {
       const g = this.combat.clear();
+      this.outcomes = this.outcomes.filter(effect => effect.expiresAt > this.elapsedTicks);
+      for (const effect of this.outcomes) {
+        const x = effect.point.x * TILE + HALF, y = effect.point.y * TILE + HALF;
+        g.lineStyle(3, effect.escaped ? 0xff6655 : 0xe0f898, (effect.expiresAt - this.elapsedTicks) / 12);
+        if (effect.escaped) g.strokeRect(x - 14, y - 14, 28, 28);
+        else { g.lineBetween(x - 6, y - 6, x + 6, y + 6); g.lineBetween(x + 6, y - 6, x - 6, y + 6); }
+      }
       this.shots = this.shots.filter(({ expiresAt }) => expiresAt > this.elapsedTicks);
       for (const { shot, expiresAt } of this.shots) {
         const from = this.center(shot.cell);
@@ -221,6 +236,10 @@ export function mountMaze(
         const y = Math.round(shot.target.y * TILE + HALF);
         const alpha = (expiresAt - this.elapsedTicks) / SHOT_TICKS;
         const color = TOWER_COLORS[shot.kind];
+        if (shot.kind === 'short') {
+          g.fillStyle(color, alpha * 0.2).fillCircle(x, y, TOWERS.short.blastRadius * TILE);
+          g.lineStyle(2, color, alpha).strokeCircle(x, y, TOWERS.short.blastRadius * TILE);
+        }
         g.lineStyle(5, color, alpha * 0.36).lineBetween(from.x, from.y, x, y);
         g.lineStyle(2, color, alpha).lineBetween(from.x, from.y, x, y);
         g.fillStyle(0xffffff, alpha).fillRect(x - 2, y - 2, 4, 4);
@@ -229,8 +248,8 @@ export function mountMaze(
 
     private drawHover(settings: BoardControls): void {
       const g = this.outline.clear();
-      const tool = settings.tool;
-      if (settings.hover === null || tool === null) return;
+      const tool = settings.tool ?? 'remove';
+      if (settings.hover === null) return;
       const { x, y } = this.center(settings.hover);
       const mode = tool === 'remove' || tool === 'break-rock' ? tool : 'place';
       const selectedTower = tool === 'place' || tool === 'remove' || tool === 'break-rock' ? undefined : tool;
@@ -251,7 +270,7 @@ export function mountMaze(
 
     private publishStats(): void {
       const stats = world.stats();
-      if (stats.gold !== this.stats.gold || stats.wave !== this.stats.wave ||
+      if (stats.phase !== this.stats.phase || stats.damage !== this.stats.damage || stats.lives !== this.stats.lives || stats.gold !== this.stats.gold || stats.wave !== this.stats.wave ||
           stats.active !== this.stats.active || stats.waiting !== this.stats.waiting ||
           stats.killed !== this.stats.killed || stats.finished !== this.stats.finished ||
           stats.segmentsReached.some((value, i) => value !== this.stats.segmentsReached[i])) {

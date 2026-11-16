@@ -9,20 +9,22 @@ interface Props {
   tool: BuildTool | null;
   showRoute: boolean;
   paused: boolean;
+  locked: boolean;
+  speed: 1 | 2;
   onEdit: (tool: BuildTool, cell: number) => void;
   onStats: (stats: RunStats) => void;
 }
 
-export function MazeBoard({ world, tool, showRoute, paused, onEdit, onStats }: Props) {
+export function MazeBoard({ world, tool, showRoute, paused, locked, speed, onEdit, onStats }: Props) {
   const parent = useRef<HTMLDivElement>(null);
-  const controls = useRef<BoardControls>({ hover: null, tool, showRoute, paused });
+  const controls = useRef<BoardControls>({ hover: null, tool, showRoute, paused, speed });
   const selection = useRef(0);
   const [loading, setLoading] = useState('loading');
   const { map } = world;
 
   useEffect(() => {
-    controls.current = { ...controls.current, tool, showRoute, paused };
-  }, [tool, showRoute, paused]);
+    controls.current = { ...controls.current, tool, showRoute, paused, speed };
+  }, [tool, showRoute, paused, speed]);
 
   useEffect(() => {
     let disposed = false;
@@ -54,7 +56,7 @@ export function MazeBoard({ world, tool, showRoute, paused, onEdit, onStats }: P
 
   function edit(event: MouseEvent<HTMLDivElement>, mode: BuildTool) {
     const cell = pointToCell(event);
-    if (cell !== null) {
+    if (!locked && cell !== null) {
       hover(cell);
       onEdit(mode, cell);
     }
@@ -69,7 +71,7 @@ export function MazeBoard({ world, tool, showRoute, paused, onEdit, onStats }: P
       case 'ArrowDown': y = Math.min(map.height - 1, y + 1); break;
       case 'Enter':
       case ' ':
-        if (tool !== null && (tool !== 'break-rock' || !event.repeat)) onEdit(tool, selection.current);
+        if (!locked && tool !== null && (tool !== 'break-rock' || !event.repeat)) onEdit(tool, selection.current);
         break;
       default: return;
     }

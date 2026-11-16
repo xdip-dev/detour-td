@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ECONOMY, GENERATOR_VERSION, MONSTERS, SIMULATION, TOWERS, WAVES } from '../src/game/config';
+import { ECONOMY, GENERATOR_VERSION, WAVES } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import { cellAt, itinerary, neighbors } from '../src/game/grid';
 import type { MazeMap } from '../src/game/grid';
@@ -25,7 +25,8 @@ vi.mock('../src/game/config', async (importOriginal) => {
     ECONOMY: economy,
     TOWER_REFUND: config.calculateTowerRefund(economy.towerCost, economy.towerRefundRate),
     TOWERS: {
-      short: { damage: 5, range: 2, targets: 1, shotsPerSecond: 1.5 },
+      ...config.TOWERS,
+      short: { ...config.TOWERS.short, damage: 5 },
       dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
       long: { damage: 1, range: 8, targets: 1, shotsPerSecond: 3 },
     },
@@ -35,9 +36,9 @@ vi.mock('../src/game/config', async (importOriginal) => {
       fast: { hp: 5, cellsPerSecond: 12 },
     },
     WAVES: [
-      { monster: 'heavy', count: 6, spacing: 2 },
-      { monster: 'standard', count: 10, spacing: 1 },
-      { monster: 'fast', count: 8, spacing: 10 },
+      { groups: [{ monster: 'heavy', count: 6, startTick: 0, intervalTicks: 20 }] },
+      { groups: [{ monster: 'standard', count: 10, startTick: 0, intervalTicks: 5 }] },
+      { groups: [{ monster: 'fast', count: 8, startTick: 0, intervalTicks: 25 }] },
     ],
   };
 });
@@ -114,8 +115,8 @@ describe('ordered checkpoint simulation', () => {
     expect(world.stats().finished).toBe(0);
 
     toFinish(world);
-    expect(world.stats().finished).toBe(WAVES[0].count);
-    expect(world.stats().segmentsReached).toEqual(Array(4).fill(WAVES[0].count));
+    expect(world.stats().finished).toBe(WAVES[0].groups[0].count);
+    expect(world.stats().segmentsReached).toEqual(Array(4).fill(WAVES[0].groups[0].count));
   });
 
   it('refuses to close the only valid path or build on a waypoint or natural rock', () => {
@@ -132,50 +133,7 @@ describe('ordered checkpoint simulation', () => {
     expect(world.stats().gold).toBe(ECONOMY.startingGold);
   });
 
-  it('finishes the committed step smoothly, then takes the new route', () => {
-    const map = fixture('.......', 'S..123E', '.......');
-    const world = new MazeWorld(map);
-    const original = world.navigation.distance;
-    world.dispatch({ type: 'start-wave' });
-    world.step();
 
-    const position = world.enemyViews()[0];
-    expect(position.x).toBeGreaterThan(0);
-    expect(position.x).toBeLessThan(1);
-    expect(world.dispatch({ type: 'place', cell: cellAt(map, 1, 1) })).toBe('enemy');
-
-    const wall = cellAt(map, 2, 1);
-    expect(world.dispatch({ type: 'place', cell: wall })).toBe('ok');
-    expect(world.enemyViews()[0]).toEqual(position);
-    expect(world.navigation.distance).toBe(original + 2);
-    expect(world.dispatch({ type: 'place', cell: wall })).toBe('occupied');
-
-    for (let i = 0; i < 12; i++) {
-      world.step();
-      const first = world.enemyViews().find(({ id }) => id === 0)!;
-      expect(first.x === 2 && first.y === 1).toBe(false);
-    }
-    expect(world.enemyViews()[0].y).not.toBe(1);
-
-    toFinish(world);
-    expect(world.stats().finished).toBe(WAVES[0].count);
-    expect(world.dispatch({ type: 'remove', cell: wall })).toBe('ok');
-    expect(world.navigation.distance).toBe(original);
-  });
-
-  it('refuses to strand an active monster even if a new spawn still has a route', () => {
-    const map = fixture('S.....123E', '.#####.###', '.......###');
-    const world = new MazeWorld(map);
-    world.dispatch({ type: 'start-wave' });
-    step(world, 20);
-
-    expect(world.dispatch({ type: 'place', cell: 1 })).toBe('ok');
-    expect(buildNavigation(map, new Set([1, 5]))).toBeDefined();
-    expect(world.dispatch({ type: 'place', cell: 5, tower: 'long' })).toBe('stranded');
-    expect([...world.obstacles]).toEqual([1]);
-    toFinish(world);
-    expect(world.stats().finished).toBe(WAVES[0].count);
-  });
 });
 
 const straightRoute = `S${'.'.repeat(30)}123E`;
@@ -239,136 +197,5 @@ describe('construction economy', () => {
     expect(world.dispatch({ type: 'break-rock', cell: rock })).toBe('no-rock');
     expect(world.stats().gold).toBe(0);
     expect(new MazeWorld(map).map.terrain.has(rock)).toBe(true);
-  });
-});
-
-describe('waves', () => {
-  it('spawns each configured group in order with the specified spacing and speed', () => {
-    const world = new MazeWorld(combatMap);
-    const start = () => world.dispatch({ type: 'start-wave' });
-    let total = 0;
-    for (const [index, wave] of WAVES.entries()) {
-      const monster = MONSTERS[wave.monster];
-      const interval = Math.ceil(wave.spacing * SIMULATION.tickRate / monster.cellsPerSecond);
-      expect(start()).toBe(true);
-      expect(world.stats()).toMatchObject({
-        wave: index + 1, waiting: wave.count, active: 0, gold: ECONOMY.startingGold + index * ECONOMY.waveReward,
-      });
-      expect(start()).toBe(false);
-      world.step();
-      const first = world.enemyViews()[0];
-      expect(first).toMatchObject({ kind: wave.monster, hp: monster.hp });
-      expect(first.x).toBeCloseTo(monster.cellsPerSecond / SIMULATION.tickRate);
-      step(world, interval - 1);
-      expect(world.stats().active).toBe(1);
-      world.step();
-      const [leading, following] = world.enemyViews();
-      expect(leading.x - following.x).toBeCloseTo(wave.spacing);
-      toFinish(world);
-      total += wave.count;
-      expect(world.stats()).toMatchObject({
-        finished: total, killed: 0, active: 0, waiting: 0, gold: ECONOMY.startingGold + (index + 1) * ECONOMY.waveReward,
-      });
-    }
-    expect(start()).toBe(false);
-  });
-
-  it.each(['during', 'after'] as const)('restarts %s the sequence with the same layout and fresh combat', (when) => {
-    const world = new MazeWorld(combatMap);
-    const tower = cellAt(combatMap, 0, 1);
-    const wall = cellAt(combatMap, 12, 0);
-    expect(world.dispatch({ type: 'place', cell: tower, tower: 'short' })).toBe('ok');
-    expect(world.dispatch({ type: 'place', cell: wall })).toBe('ok');
-    const navigation = world.navigation;
-
-    for (let i = 0; i < WAVES.length; i++) {
-      expect(world.dispatch({ type: 'start-wave' })).toBe(true);
-      if (when === 'during' && i === 1) {
-        world.step();
-        expect(world.stats()).toMatchObject({ active: 1, waiting: WAVES[i].count - 1 });
-        break;
-      }
-      toFinish(world);
-    }
-    expect(world.stats().finished).toBeGreaterThan(0);
-    if (when === 'after') expect(world.stats().killed).toBeGreaterThan(0);
-    const { gold } = world.stats();
-
-    expect(world.dispatch({ type: 'restart-waves' })).toBe(true);
-    expect(world.stats()).toEqual({
-      wave: 1, active: 0, waiting: WAVES[0].count, finished: 0, killed: 0, gold,
-      segmentsReached: [0, 0, 0, 0],
-    });
-    expect(world.obstacles).toEqual(new Set([tower, wall]));
-    expect(world.towerAt(tower)).toBe('short');
-    expect(world.navigation).toBe(navigation);
-    expect(world.step()).toHaveLength(1);
-    expect(world.enemyViews()).toMatchObject([{ id: 0, kind: 'heavy', hp: MONSTERS.heavy.hp - TOWERS.short.damage }]);
-    toFinish(world);
-    expect(world.stats().gold).toBe(gold + ECONOMY.waveReward);
-    expect(world.dispatch({ type: 'start-wave' })).toBe(true);
-    expect(world.stats().wave).toBe(2);
-  });
-});
-
-describe('tower combat', () => {
-  it.each([
-    { kind: 'short', x: 2, firstShot: 3 },
-    { kind: 'long', x: 9, firstShot: 11 },
-  ] as const)('uses the circular range and damage of a $kind tower', ({ kind, x, firstShot }) => {
-    const world = new MazeWorld(combatMap);
-    const tower = TOWERS[kind];
-    const cell = cellAt(combatMap, x, 1);
-    expect(world.dispatch({ type: 'place', cell, tower: kind })).toBe('ok');
-    expect(world.towerAt(cell)).toBe(kind);
-    expect(world.obstacles.has(cell)).toBe(true);
-    world.dispatch({ type: 'start-wave' });
-    for (let i = 1; i < firstShot; i++) expect(world.step()).toEqual([]);
-    expect(world.step()).toHaveLength(1);
-    expect(world.enemyViews()[0].hp).toBe(MONSTERS.heavy.hp - tower.damage);
-    expect(world.dispatch({ type: 'remove', cell })).toBe('ok');
-    expect(world.towerAt(cell)).toBeUndefined();
-    expect(world.obstacles.has(cell)).toBe(false);
-    step(world, SIMULATION.tickRate);
-    expect(world.enemyViews()[0].hp).toBe(MONSTERS.heavy.hp - tower.damage);
-  });
-
-  it('hits two distinct targets per volley and waits for its firing cooldown', () => {
-    const world = new MazeWorld(combatMap);
-    const cell = cellAt(combatMap, 2, 1);
-    expect(world.dispatch({ type: 'place', cell, tower: 'dual' })).toBe('ok');
-    world.dispatch({ type: 'start-wave' });
-    expect(world.step()).toHaveLength(1);
-    for (let i = 0; i < SIMULATION.tickRate - 1; i++) expect(world.step()).toEqual([]);
-    expect(world.enemyViews().map(({ hp }) => hp)).toEqual([17, 20]);
-    const shots = world.step();
-    expect(shots).toHaveLength(2);
-    expect(shots[0].target).not.toEqual(shots[1].target);
-    expect(world.enemyViews().map(({ hp }) => hp)).toEqual([14, 17]);
-  });
-
-  it('counts a killed monster once and frees the wave when the last one is killed', () => {
-    const world = new MazeWorld(combatMap);
-    const cells = [cellAt(combatMap, 0, 1), cellAt(combatMap, 1, 1)];
-    for (const cell of cells) expect(world.dispatch({ type: 'place', cell, tower: 'short' })).toBe('ok');
-    let total = 0;
-    for (const wave of WAVES.slice(0, 2)) {
-      expect(world.dispatch({ type: 'start-wave' })).toBe(true);
-      toFinish(world);
-      total += wave.count;
-      expect(world.stats().finished + world.stats().killed).toBe(total);
-    }
-    const before = world.stats();
-    world.dispatch({ type: 'start-wave' });
-    expect(world.step()).toHaveLength(1);
-    expect(world.stats()).toMatchObject({
-      active: 0, waiting: WAVES[2].count - 1, killed: before.killed + 1, finished: before.finished, gold: before.gold + 1,
-    });
-    toFinish(world);
-    step(world, SIMULATION.tickRate);
-    expect(world.stats()).toMatchObject({
-      active: 0, waiting: 0, killed: before.killed + WAVES[2].count, finished: before.finished,
-      gold: before.gold + WAVES[2].count + ECONOMY.waveReward,
-    });
   });
 });

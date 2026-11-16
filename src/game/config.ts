@@ -2,6 +2,8 @@ export const MAP_SIZE = { width: 24, height: 18 };
 export const GENERATOR_VERSION = 1;
 export const DEFAULT_SEED = 'LIME-019';
 
+export const GAME = { startingLives: 10, escapeDamage: 1 } as const;
+
 export const SIMULATION = { tickRate: 30 } as const;
 
 export const ECONOMY = {
@@ -22,7 +24,8 @@ export function calculateTowerRefund(cost: number, rate: number): number {
 export const TOWER_REFUND = calculateTowerRefund(ECONOMY.towerCost, ECONOMY.towerRefundRate);
 
 export const TOWERS = {
-  short: { damage: 5, range: 2, targets: 1, shotsPerSecond: 1.5 },
+  short: { damage: 3, range: 2, targets: 1, shotsPerSecond: 1.5, blastRadius: 1 },
+  freeze: { damage: 1, range: 3, targets: 1, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
   dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
   long: { damage: 1, range: 8, targets: 1, shotsPerSecond: 3 },
 } as const;
@@ -30,21 +33,36 @@ export const TOWERS = {
 export type TowerKind = keyof typeof TOWERS;
 
 export const MONSTERS = {
-  heavy: { hp: 20, cellsPerSecond: 3 },
-  standard: { hp: 10, cellsPerSecond: 6 },
-  fast: { hp: 5, cellsPerSecond: 12 },
+  heavy: { hp: 35, cellsPerSecond: 1.2 },
+  standard: { hp: 12, cellsPerSecond: 2 },
+  fast: { hp: 8, cellsPerSecond: 3.5 },
 } as const;
 
 export type MonsterKind = keyof typeof MONSTERS;
 
-export interface Wave {
+export interface WaveGroup {
   readonly monster: MonsterKind;
   readonly count: number;
-  readonly spacing: number; // Tiles traveled between spawns.
+  readonly startTick: number;
+  readonly intervalTicks: number;
 }
+export interface Wave { readonly groups: readonly WaveGroup[] }
+export interface Spawn { readonly monster: MonsterKind; readonly tick: number }
 
+// Equal-time spawns use group order. All timing is in fixed simulation ticks.
+export function waveSchedule(wave: Wave): Spawn[] {
+  return wave.groups.flatMap(group => Array.from({ length: group.count }, (_, i) => ({
+    monster: group.monster, tick: group.startTick + i * group.intervalTicks,
+  }))).sort((a, b) => a.tick - b.tick);
+}
 export const WAVES: readonly Wave[] = [
-  { monster: 'heavy', count: 6, spacing: 2 },
-  { monster: 'standard', count: 10, spacing: 1 },
-  { monster: 'fast', count: 8, spacing: 10 },
+  { groups: [{ monster: 'standard', count: 8, startTick: 0, intervalTicks: 36 }] },
+  { groups: [{ monster: 'fast', count: 12, startTick: 0, intervalTicks: 24 }] },
+  { groups: [{ monster: 'heavy', count: 10, startTick: 0, intervalTicks: 45 }] },
+  { groups: [{ monster: 'standard', count: 24, startTick: 0, intervalTicks: 9 }] },
+  { groups: [
+    { monster: 'standard', count: 12, startTick: 0, intervalTicks: 36 },
+    { monster: 'fast', count: 12, startTick: 12, intervalTicks: 36 },
+    { monster: 'heavy', count: 12, startTick: 24, intervalTicks: 36 },
+  ] },
 ];
