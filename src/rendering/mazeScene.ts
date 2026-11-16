@@ -22,7 +22,7 @@ export type BuildTool = EditTool | TowerKind;
 
 export interface BoardControls {
   readonly hover: number | null;
-  readonly tool: BuildTool;
+  readonly tool: BuildTool | null;
   readonly showRoute: boolean;
   readonly paused: boolean;
 }
@@ -111,7 +111,9 @@ export function mountMaze(
       const rebuilt = this.lastRevision !== world.revision;
       if (rebuilt) this.drawFloor();
       if (rebuilt || this.lastShowRoute !== settings.showRoute) this.drawPaths(settings.showRoute);
-      if (stepped || restarted) this.publishStats();
+      const previousGold = this.stats.gold;
+      if (stepped || restarted || rebuilt) this.publishStats();
+      const goldChanged = this.stats.gold !== previousGold;
 
       const hasEnemies = this.stats.active > 0;
       if (hasEnemies || this.actors.commandBuffer.length > 0) this.drawEnemies(this.accumulator / TICK_MS);
@@ -119,7 +121,7 @@ export function mountMaze(
 
       const moved = settings.hover !== this.lastControls?.hover || settings.tool !== this.lastControls?.tool;
       const movingEnemy = settings.hover !== null && hasEnemies && !settings.paused && time - this.lastPreviewAt >= 100;
-      if (rebuilt || restarted || moved || movingEnemy || (!hasEnemies && this.lastPreviewAt !== -Infinity)) {
+      if (rebuilt || restarted || goldChanged || moved || movingEnemy || (!hasEnemies && this.lastPreviewAt !== -Infinity)) {
         this.drawHover(settings);
         this.lastPreviewAt = hasEnemies ? time : -Infinity;
       }
@@ -136,6 +138,7 @@ export function mountMaze(
 
     private drawFloor(): void {
       const g = this.floor.clear();
+      const { terrain } = world.map;
       for (let y = 0; y < map.height; y++) {
         for (let x = 0; x < map.width; x++) {
           const cell = y * map.width + x;
@@ -144,7 +147,7 @@ export function mountMaze(
           const noise = (Math.imul(cell + 17, 0x45d9f3b) >>> 18) % 31;
           g.fillStyle((x + y) % 2 === 0 ? 0x303a2c : 0x2b3528).fillRect(px + 1, py + 1, TILE - 1, TILE - 1);
 
-          if (map.terrain.has(cell)) {
+          if (terrain.has(cell)) {
             g.fillStyle(0x252c23).fillRect(px + 1, py + 1, TILE - 1, TILE - 1);
             drawRock(g, px + noise % 5, py + noise % 4, noise % 2 === 0);
           } else if (world.obstacles.has(cell)) {
@@ -226,13 +229,13 @@ export function mountMaze(
 
     private drawHover(settings: BoardControls): void {
       const g = this.outline.clear();
-      if (settings.hover === null) return;
-      const { x, y } = this.center(settings.hover);
       const tool = settings.tool;
-      const mode = tool === 'remove' ? 'remove' : 'place';
-      const valid = world.preview(mode, settings.hover) === 'ok';
-      const selectedTower = tool === 'place' || tool === 'remove' ? undefined : tool;
-      const existingTower = world.towerAt(settings.hover);
+      if (settings.hover === null || tool === null) return;
+      const { x, y } = this.center(settings.hover);
+      const mode = tool === 'remove' || tool === 'break-rock' ? tool : 'place';
+      const selectedTower = tool === 'place' || tool === 'remove' || tool === 'break-rock' ? undefined : tool;
+      const valid = world.preview(mode, settings.hover, selectedTower) === 'ok';
+      const existingTower = mode === 'break-rock' ? undefined : world.towerAt(settings.hover);
       const tower = existingTower ?? selectedTower;
       if (tower) {
         const radius = TOWERS[tower].range * TILE;
@@ -241,14 +244,15 @@ export function mountMaze(
         g.lineStyle(2, rangeColor, 0.72).strokeCircle(x, y, radius);
       }
       const color = !valid && !existingTower ? 0xff977e
-        : mode === 'remove' ? 0xffc287 : tower ? TOWER_COLORS[tower] : 0xe0f898;
+        : mode !== 'place' ? 0xffc287 : tower ? TOWER_COLORS[tower] : 0xe0f898;
       g.fillStyle(color, 0.16).fillRect(x - 14, y - 14, 28, 28);
       g.lineStyle(2, color, 1).strokeRect(x - 14, y - 14, 28, 28);
     }
 
     private publishStats(): void {
       const stats = world.stats();
-      if (stats.wave !== this.stats.wave || stats.active !== this.stats.active || stats.waiting !== this.stats.waiting ||
+      if (stats.gold !== this.stats.gold || stats.wave !== this.stats.wave ||
+          stats.active !== this.stats.active || stats.waiting !== this.stats.waiting ||
           stats.killed !== this.stats.killed || stats.finished !== this.stats.finished ||
           stats.segmentsReached.some((value, i) => value !== this.stats.segmentsReached[i])) {
         this.stats = stats;

@@ -1,10 +1,46 @@
-import { describe, expect, it } from 'vitest';
-import { GENERATOR_VERSION, MONSTERS, SIMULATION, TOWERS, WAVES } from '../src/game/config';
+import { describe, expect, it, vi } from 'vitest';
+import { ECONOMY, GENERATOR_VERSION, MONSTERS, SIMULATION, TOWERS, WAVES } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import { cellAt, itinerary, neighbors } from '../src/game/grid';
 import type { MazeMap } from '../src/game/grid';
 import { buildNavigation } from '../src/game/navigation';
 import { MazeWorld } from '../src/game/world';
+
+// These scenarios depend on specific prices, movement and firing timings.
+vi.mock('../src/game/config', async (importOriginal) => {
+  const config = await importOriginal<typeof import('../src/game/config')>();
+  const economy = {
+    startingGold: 20,
+    waveReward: 10,
+    killReward: 1,
+    towerCost: 10,
+    towerRefundRate: 0.75,
+    wallCost: 1,
+    wallRefund: 1,
+    rockRemovalCost: 20,
+  };
+  return {
+    ...config,
+    SIMULATION: { tickRate: 30 },
+    ECONOMY: economy,
+    TOWER_REFUND: config.calculateTowerRefund(economy.towerCost, economy.towerRefundRate),
+    TOWERS: {
+      short: { damage: 5, range: 2, targets: 1, shotsPerSecond: 1.5 },
+      dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
+      long: { damage: 1, range: 8, targets: 1, shotsPerSecond: 3 },
+    },
+    MONSTERS: {
+      heavy: { hp: 20, cellsPerSecond: 3 },
+      standard: { hp: 10, cellsPerSecond: 6 },
+      fast: { hp: 5, cellsPerSecond: 12 },
+    },
+    WAVES: [
+      { monster: 'heavy', count: 6, spacing: 2 },
+      { monster: 'standard', count: 10, spacing: 1 },
+      { monster: 'fast', count: 8, spacing: 10 },
+    ],
+  };
+});
 
 function fixture(...rows: string[]): MazeMap {
   const cells = rows.join('');
@@ -35,11 +71,12 @@ function step(world: MazeWorld, ticks: number): void {
 
 describe('generation', () => {
   it('reproduces the same terrain and ordered waypoints for a seed and version', () => {
-    const map = generateMap('LIME-018');
+    const size = { width: 24, height: 18 };
+    const map = generateMap('LIME-018', size);
     expect(map.version).toBe(GENERATOR_VERSION);
-    expect(generateMap('LIME-018')).toEqual(map);
-    expect(generateMap('LIME-019').terrain).not.toEqual(map.terrain);
-    expect(generateMap('δ ☀')).toEqual(generateMap('δ ☀'));
+    expect(generateMap('LIME-018', size)).toEqual(map);
+    expect(generateMap('LIME-019', size).terrain).not.toEqual(map.terrain);
+    expect(generateMap('δ ☀', size)).toEqual(generateMap('δ ☀', size));
   });
 
   it('generates legal ordered routes across 2,000 seeds and three map sizes', () => {
@@ -92,6 +129,7 @@ describe('ordered checkpoint simulation', () => {
     expect(world.towerAt(1)).toBeUndefined();
     expect(world.navigation.distance).toBe(5);
     expect(world.revision).toBe(0);
+    expect(world.stats().gold).toBe(ECONOMY.startingGold);
   });
 
   it('finishes the committed step smoothly, then takes the new route', () => {
@@ -143,6 +181,67 @@ describe('ordered checkpoint simulation', () => {
 const straightRoute = `S${'.'.repeat(30)}123E`;
 const combatMap = fixture(straightRoute, '.'.repeat(straightRoute.length));
 
+describe('construction economy', () => {
+  it('charges for towers only when built and rounds up their 75 percent refund', () => {
+    const world = new MazeWorld(combatMap);
+    const first = cellAt(combatMap, 1, 1);
+    const second = cellAt(combatMap, 2, 1);
+    const third = cellAt(combatMap, 3, 1);
+    expect(world.stats().gold).toBe(20);
+    expect(world.preview('place', first, 'short')).toBe('ok');
+    expect(world.stats().gold).toBe(20);
+    expect(world.dispatch({ type: 'place', cell: first, tower: 'short' })).toBe('ok');
+    expect(world.stats().gold).toBe(10);
+    expect(world.dispatch({ type: 'place', cell: first, tower: 'dual' })).toBe('occupied');
+    expect(world.dispatch({ type: 'place', cell: second, tower: 'dual' })).toBe('ok');
+    expect(world.stats().gold).toBe(0);
+    expect(world.preview('place', third, 'long')).toBe('gold');
+    expect(world.dispatch({ type: 'place', cell: third, tower: 'long' })).toBe('gold');
+    expect(world.dispatch({ type: 'place', cell: third })).toBe('gold');
+    expect(world.obstacles).toEqual(new Set([first, second]));
+    expect(world.dispatch({ type: 'remove', cell: first })).toBe('ok');
+    expect(world.dispatch({ type: 'remove', cell: first })).toBe('empty');
+    expect(world.stats().gold).toBe(8);
+  });
+
+  it('refunds walls and charges the dedicated skill to break rocks', () => {
+    const map = fixture('S.#123E', '....#..');
+    const world = new MazeWorld(map);
+    const wall = cellAt(map, 0, 1);
+    const rock = cellAt(map, 2, 0);
+    const original = world.navigation;
+    expect(world.preview('remove', rock)).toBe('terrain');
+    expect(world.dispatch({ type: 'remove', cell: rock })).toBe('terrain');
+    expect(world.map.terrain.has(rock)).toBe(true);
+    expect(world.stats().gold).toBe(20);
+
+    expect(world.dispatch({ type: 'place', cell: wall })).toBe('ok');
+    expect(world.stats().gold).toBe(19);
+    expect(world.dispatch({ type: 'break-rock', cell: wall })).toBe('no-rock');
+    expect(world.preview('break-rock', rock)).toBe('gold');
+    expect(world.dispatch({ type: 'break-rock', cell: rock })).toBe('gold');
+    expect(world.map.terrain.has(rock)).toBe(true);
+    expect(world.navigation.distance).toBe(original.distance);
+    expect(world.stats().gold).toBe(19);
+
+    expect(world.dispatch({ type: 'remove', cell: wall })).toBe('ok');
+    expect(world.obstacles.has(wall)).toBe(false);
+    expect(world.dispatch({ type: 'remove', cell: wall })).toBe('empty');
+    expect(world.stats().gold).toBe(20);
+
+    expect(world.preview('break-rock', rock)).toBe('ok');
+    expect(world.map.terrain.has(rock)).toBe(true);
+    expect(world.stats().gold).toBe(20);
+    expect(world.dispatch({ type: 'break-rock', cell: rock })).toBe('ok');
+    expect(world.map.terrain.has(rock)).toBe(false);
+    expect(world.navigation.distance).toBe(original.distance - 2);
+    expect(world.navigation.routes[0]).toContain(rock);
+    expect(world.dispatch({ type: 'break-rock', cell: rock })).toBe('no-rock');
+    expect(world.stats().gold).toBe(0);
+    expect(new MazeWorld(map).map.terrain.has(rock)).toBe(true);
+  });
+});
+
 describe('waves', () => {
   it('spawns each configured group in order with the specified spacing and speed', () => {
     const world = new MazeWorld(combatMap);
@@ -152,7 +251,9 @@ describe('waves', () => {
       const monster = MONSTERS[wave.monster];
       const interval = Math.ceil(wave.spacing * SIMULATION.tickRate / monster.cellsPerSecond);
       expect(start()).toBe(true);
-      expect(world.stats()).toMatchObject({ wave: index + 1, waiting: wave.count, active: 0 });
+      expect(world.stats()).toMatchObject({
+        wave: index + 1, waiting: wave.count, active: 0, gold: ECONOMY.startingGold + index * ECONOMY.waveReward,
+      });
       expect(start()).toBe(false);
       world.step();
       const first = world.enemyViews()[0];
@@ -165,7 +266,9 @@ describe('waves', () => {
       expect(leading.x - following.x).toBeCloseTo(wave.spacing);
       toFinish(world);
       total += wave.count;
-      expect(world.stats()).toMatchObject({ finished: total, killed: 0, active: 0, waiting: 0 });
+      expect(world.stats()).toMatchObject({
+        finished: total, killed: 0, active: 0, waiting: 0, gold: ECONOMY.startingGold + (index + 1) * ECONOMY.waveReward,
+      });
     }
     expect(start()).toBe(false);
   });
@@ -189,10 +292,11 @@ describe('waves', () => {
     }
     expect(world.stats().finished).toBeGreaterThan(0);
     if (when === 'after') expect(world.stats().killed).toBeGreaterThan(0);
+    const { gold } = world.stats();
 
     expect(world.dispatch({ type: 'restart-waves' })).toBe(true);
     expect(world.stats()).toEqual({
-      wave: 1, active: 0, waiting: WAVES[0].count, finished: 0, killed: 0,
+      wave: 1, active: 0, waiting: WAVES[0].count, finished: 0, killed: 0, gold,
       segmentsReached: [0, 0, 0, 0],
     });
     expect(world.obstacles).toEqual(new Set([tower, wall]));
@@ -201,6 +305,7 @@ describe('waves', () => {
     expect(world.step()).toHaveLength(1);
     expect(world.enemyViews()).toMatchObject([{ id: 0, kind: 'heavy', hp: MONSTERS.heavy.hp - TOWERS.short.damage }]);
     toFinish(world);
+    expect(world.stats().gold).toBe(gold + ECONOMY.waveReward);
     expect(world.dispatch({ type: 'start-wave' })).toBe(true);
     expect(world.stats().wave).toBe(2);
   });
@@ -256,10 +361,14 @@ describe('tower combat', () => {
     const before = world.stats();
     world.dispatch({ type: 'start-wave' });
     expect(world.step()).toHaveLength(1);
-    expect(world.stats()).toMatchObject({ active: 0, killed: before.killed + 1, finished: before.finished });
+    expect(world.stats()).toMatchObject({
+      active: 0, waiting: WAVES[2].count - 1, killed: before.killed + 1, finished: before.finished, gold: before.gold + 1,
+    });
     toFinish(world);
+    step(world, SIMULATION.tickRate);
     expect(world.stats()).toMatchObject({
       active: 0, waiting: 0, killed: before.killed + WAVES[2].count, finished: before.finished,
+      gold: before.gold + WAVES[2].count + ECONOMY.waveReward,
     });
   });
 });

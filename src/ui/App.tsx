@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
-import { DEFAULT_SEED, GENERATOR_VERSION, MONSTERS, TOWERS, WAVES } from '../game/config';
+import type { FormEvent, KeyboardEvent } from 'react';
+import { DEFAULT_SEED, ECONOMY, GENERATOR_VERSION, MONSTERS, TOWERS, TOWER_REFUND, WAVES } from '../game/config';
 import type { MonsterKind, TowerKind } from '../game/config';
 import { generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
@@ -10,20 +10,27 @@ import { MazeBoard } from './MazeBoard';
 import type { BuildTool } from '../rendering/mazeScene';
 
 const SEED_LIMIT = 60;
-const DEFAULT_HINT = 'Placez des tours près du trajet, puis lancez la première vague.';
+const DEFAULT_HINT = 'Placez vos murs et vos tours, puis lancez la première vague.';
 const TOWER_LABELS: Record<TowerKind, string> = { short: 'Courte portée', dual: 'Double tir', long: 'Longue portée' };
 const TOWER_KINDS: readonly TowerKind[] = ['short', 'dual', 'long'];
+const TOOL_TABS = [
+  { id: 'construction', label: 'Construction' },
+  { id: 'skill', label: 'Skill' },
+] as const;
+type ToolTab = typeof TOOL_TABS[number]['id'];
 const MONSTER_LABELS: Record<MonsterKind, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides' };
 const format = new Intl.NumberFormat('fr-FR');
 const EDIT_FEEDBACK: Record<Exclude<EditResult, 'ok'>, string> = {
   bounds: 'Cette case est hors de la carte.',
-  terrain: 'Cette case contient un rocher.',
+  terrain: 'Cette case contient un rocher. Utilisez « Casser un rocher » dans Skill.',
+  'no-rock': 'Choisissez une case avec un rocher.',
   waypoint: 'Le départ, les balises et la sortie doivent rester libres.',
   occupied: 'Il y a déjà une construction sur cette case.',
   empty: 'Il n’y a rien à retirer sur cette case.',
   enemy: 'Un monstre occupe cette case ou s’y dirige.',
   route: 'Cette construction couperait le trajet obligatoire.',
   stranded: 'Cette construction coincerait un monstre déjà en route.',
+  gold: 'Vous n’avez pas assez d’or pour cette action.',
 };
 
 function seedLink(seed: string): URL {
@@ -81,7 +88,9 @@ export function App() {
 function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onGenerate: (seed: string) => void }) {
   const [world] = useState(() => new MazeWorld(generateMap(seed)));
   const [draft, setDraft] = useState(seed);
-  const [tool, setTool] = useState<BuildTool>('short');
+  const [toolTab, setToolTab] = useState<ToolTab>('construction');
+  const [constructionTool, setConstructionTool] = useState<Exclude<BuildTool, 'break-rock'>>('place');
+  const [rockToolSelected, setRockToolSelected] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
   const [paused, setPaused] = useState(false);
   const [stats, setStats] = useState(() => world.stats());
@@ -91,6 +100,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const { map } = world;
   const waveInProgress = stats.active + stats.waiting > 0;
   const nextWave = WAVES[stats.wave];
+  const tool = toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : null;
 
   function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -119,15 +129,44 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     }
   }
 
+  function selectToolTab(tab: ToolTab) {
+    setToolTab(tab);
+    setRockToolSelected(false);
+  }
+
+  function handleToolTabKey(event: KeyboardEvent<HTMLDivElement>) {
+    let next: ToolTab;
+    switch (event.key) {
+      case 'ArrowLeft':
+      case 'ArrowRight': next = toolTab === 'construction' ? 'skill' : 'construction'; break;
+      case 'Home': next = 'construction'; break;
+      case 'End': next = 'skill'; break;
+      default: return;
+    }
+    event.preventDefault();
+    selectToolTab(next);
+    event.currentTarget.querySelector<HTMLButtonElement>(`#${next}-tab`)?.focus();
+  }
+
   function edit(mode: BuildTool, cell: number) {
     const before = world.navigation.distance;
-    const removedTower = mode === 'remove' && world.towerAt(cell);
-    const result = mode === 'remove'
-      ? world.dispatch({ type: 'remove', cell })
-      : world.dispatch({ type: 'place', cell, tower: mode === 'place' ? undefined : mode });
+    let action: string;
+    let result: EditResult;
+    if (mode === 'remove') {
+      action = world.towerAt(cell) ? 'Tour retirée.' : 'Mur retiré.';
+      result = world.dispatch({ type: mode, cell });
+    } else if (mode === 'break-rock') {
+      action = 'Rocher cassé.';
+      result = world.dispatch({ type: mode, cell });
+    } else {
+      action = mode === 'place' ? 'Mur posé.' : 'Tour posée.';
+      result = world.dispatch({ type: 'place', cell, tower: mode === 'place' ? undefined : mode });
+    }
+    if (result === 'ok') {
+      setStats(world.stats());
+      if (mode === 'break-rock') setRockToolSelected(false);
+    }
     const change = world.navigation.distance - before;
-    const action = mode === 'remove' ? (removedTower ? 'Tour retirée.' : 'Mur retiré.')
-      : mode === 'place' ? 'Mur posé.' : 'Tour posée.';
     const delta = change === 0 ? '' : ` Trajet : ${change > 0 ? '+' : '−'}${Math.abs(change)} cases.`;
     setStatus({ text: result === 'ok' ? action + delta : EDIT_FEEDBACK[result], invalid: result !== 'ok' });
   }
@@ -195,27 +234,50 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
         </section>
 
         <section className="tool-panel">
-          <div className="panel-heading"><span className="section-index">02</span><h2>Construction</h2></div>
-          <div className="tower-picker" role="group" aria-label="Type de tour">
-            {TOWER_KINDS.map((kind) => {
-              const tower = TOWERS[kind];
-              return (
-                <button className={`tower-option tower-${kind}`} key={kind} type="button" aria-pressed={tool === kind}
-                  onClick={() => setTool(kind)}>
-                  <span className="tower-swatch" />
-                  <span className="tower-copy">
-                    <strong>{TOWER_LABELS[kind]}</strong>
-                    <small>{tower.range} cases · {tower.damage} dégâts · {tower.targets} {tower.targets > 1 ? 'cibles' : 'cible'} · {format.format(tower.shotsPerSecond)} tir/s</small>
-                  </span>
+          <div className="panel-heading">
+            <span className="section-index">02</span>
+            <div className="action-tabs" role="tablist" aria-label="Outils du labyrinthe" onKeyDown={handleToolTabKey}>
+              {TOOL_TABS.map(({ id, label }) => (
+                <button key={id} id={`${id}-tab`} type="button" role="tab" tabIndex={toolTab === id ? 0 : -1}
+                  aria-selected={toolTab === id} aria-controls={`${id}-panel`} onClick={() => selectToolTab(id)}>
+                  {label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
+            <output className="gold-balance" aria-label="Or disponible">{stats.gold} or</output>
           </div>
-          <div className="tool-picker" role="group" aria-label="Outil de construction">
-            <button type="button" aria-pressed={tool === 'place'} onClick={() => setTool('place')}><Icon name="block" size={16} /> Mur</button>
-            <button type="button" aria-pressed={tool === 'remove'} onClick={() => setTool('remove')}><Icon name="remove" size={16} /> Retirer</button>
+          <div id="construction-panel" role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
+            <div className="tool-picker" role="group" aria-label="Outil de construction">
+              <button type="button" aria-pressed={constructionTool === 'place'} onClick={() => setConstructionTool('place')}>
+                <Icon name="block" size={16} /> Mur <span className="build-cost">{ECONOMY.wallCost} or</span>
+              </button>
+              <button type="button" aria-pressed={constructionTool === 'remove'} onClick={() => setConstructionTool('remove')}><Icon name="remove" size={16} /> Retirer</button>
+            </div>
+            <div className="tower-picker" role="group" aria-label="Type de tour">
+              {TOWER_KINDS.map((kind) => {
+                const tower = TOWERS[kind];
+                return (
+                  <button className={`tower-option tower-${kind}`} key={kind} type="button" aria-pressed={constructionTool === kind}
+                    onClick={() => setConstructionTool(kind)}>
+                    <span className="tower-swatch" />
+                    <span className="tower-copy">
+                      <strong>{TOWER_LABELS[kind]}</strong>
+                      <small>{tower.range} cases · {tower.damage} dégâts · {tower.targets} {tower.targets > 1 ? 'cibles' : 'cible'} · {format.format(tower.shotsPerSecond)} tir/s</small>
+                    </span>
+                    <span className="build-cost">{ECONOMY.towerCost} or</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="panel-hint">Survolez la carte pour voir la portée. Retirer ou clic droit · Mur +{ECONOMY.wallRefund} or · Tour +{TOWER_REFUND} or.</p>
           </div>
-          <p className="panel-hint">Survolez la carte pour voir la portée. Un clic droit retire une construction.</p>
+          <div id="skill-panel" role="tabpanel" aria-labelledby="skill-tab" hidden={toolTab !== 'skill'}>
+            <button className="secondary skill-action" type="button" aria-pressed={rockToolSelected}
+              onClick={() => setRockToolSelected(!rockToolSelected)}>
+              Casser un rocher <span className="build-cost">{ECONOMY.rockRemovalCost} or</span>
+            </button>
+            <p className="panel-hint">{rockToolSelected ? 'Sélectionnez le rocher à casser sur la carte.' : 'Activez ce skill pour cibler un rocher sur la carte.'}</p>
+          </div>
           <div className="route-stat"><span>Longueur du trajet</span><strong>{distance} <small>cases</small></strong>
             {distance !== baseDistance && <span className="route-delta">{distance > baseDistance ? '+' : ''}{distance - baseDistance}</span>}
           </div>
@@ -225,7 +287,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <div className="panel-heading">
             <span className="section-index">03</span><h2>Vagues</h2>
             <button type="button" className="secondary restart-waves" onClick={restartWaves} disabled={stats.wave === 0}
-              title="Repartir de la vague 1 en gardant les constructions">
+              title="Repartir de la vague 1 en gardant les constructions et l’or">
               <Icon name="restart" size={15} /> Relancer
             </button>
           </div>
@@ -239,6 +301,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
               <Icon name={paused ? 'play' : 'pause'} />
             </button>
           </div>
+          <p className="wave-rewards">+{ECONOMY.killReward} or par élimination · +{ECONOMY.waveReward} or par vague terminée</p>
           <ol className="wave-list" aria-label="Programme des vagues">
             {WAVES.map((wave, index) => {
               const monster = MONSTERS[wave.monster];

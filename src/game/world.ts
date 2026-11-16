@@ -1,13 +1,13 @@
-import { MONSTERS, SIMULATION, TOWERS, WAVES } from './config';
+import { ECONOMY, MONSTERS, SIMULATION, TOWERS, TOWER_REFUND, WAVES } from './config';
 import type { MonsterKind, TowerKind } from './config';
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
 import { buildNavigation, nextStep } from './navigation';
 import type { Navigation } from './navigation';
 
-export type EditTool = 'place' | 'remove';
-export type EditResult = 'ok' | 'bounds' | 'terrain' | 'waypoint' | 'occupied' | 'empty' | 'enemy' | 'route' | 'stranded';
-type EditCommand = { type: 'place'; cell: number; tower?: TowerKind } | { type: 'remove'; cell: number };
+export type EditTool = 'place' | 'remove' | 'break-rock';
+export type EditResult = 'ok' | 'bounds' | 'terrain' | 'no-rock' | 'waypoint' | 'occupied' | 'empty' | 'enemy' | 'route' | 'stranded' | 'gold';
+type EditCommand = { type: 'place'; cell: number; tower?: TowerKind } | { type: 'remove' | 'break-rock'; cell: number };
 type WaveCommand = { type: 'start-wave' } | { type: 'restart-waves' };
 export type MazeCommand = EditCommand | WaveCommand;
 
@@ -41,6 +41,7 @@ export interface Shot {
 }
 
 export interface RunStats {
+  readonly gold: number;
   readonly wave: number;
   readonly active: number;
   readonly waiting: number;
@@ -50,13 +51,14 @@ export interface RunStats {
 }
 
 export class MazeWorld {
-  readonly map: MazeMap;
+  private currentMap: MazeMap;
   private readonly waypoints: readonly number[];
   private placed = new Set<number>();
   private readonly towers = new Map<number, Tower>();
   private nav: Navigation;
   private edits = 0;
   private restarts = 0;
+  private gold: number = ECONOMY.startingGold;
   private enemies: Enemy[] = [];
   private tick = 0;
   private wave = 0;
@@ -68,7 +70,7 @@ export class MazeWorld {
   private readonly reached: number[];
 
   constructor(map: MazeMap) {
-    this.map = map;
+    this.currentMap = map;
     this.waypoints = itinerary(map);
     this.reached = this.waypoints.slice(1).map(() => 0);
     const nav = buildNavigation(map, this.placed);
@@ -76,6 +78,7 @@ export class MazeWorld {
     this.nav = nav;
   }
 
+  get map(): MazeMap { return this.currentMap; }
   get obstacles(): ReadonlySet<number> { return this.placed; }
   get navigation(): Navigation { return this.nav; }
   get revision(): number { return this.edits; }
@@ -87,6 +90,7 @@ export class MazeWorld {
 
   stats(): RunStats {
     return {
+      gold: this.gold,
       wave: this.wave,
       active: this.enemies.length,
       waiting: this.pending,
@@ -96,8 +100,8 @@ export class MazeWorld {
     };
   }
 
-  preview(tool: EditTool, cell: number): EditResult {
-    return this.propose(tool, cell).result;
+  preview(tool: EditTool, cell: number, tower?: TowerKind): EditResult {
+    return this.propose(tool, cell, tower).result;
   }
 
   dispatch(command: EditCommand): EditResult;
@@ -114,25 +118,30 @@ export class MazeWorld {
       return true;
     }
 
-    const proposal = this.propose(command.type, command.cell);
+    const proposal = this.propose(command.type, command.cell, command.type === 'place' ? command.tower : undefined);
     if (proposal.result === 'ok') {
+      this.gold += proposal.goldChange;
+      this.currentMap = proposal.map;
       this.placed = proposal.obstacles;
       this.nav = proposal.nav;
       if (command.type === 'remove') this.towers.delete(command.cell);
-      else if (command.tower) this.towers.set(command.cell, { kind: command.tower, readyAt: this.tick });
+      else if (command.type === 'place' && command.tower) this.towers.set(command.cell, { kind: command.tower, readyAt: this.tick });
       this.edits++;
     }
     return proposal.result;
   }
 
   step(): Shot[] {
+    const waveInProgress = this.pending > 0 || this.enemies.length > 0;
     this.tick++;
     if (this.pending > 0 && this.tick >= this.nextSpawnAt) this.spawnEnemy();
     this.enemies = this.enemies.filter((enemy) => {
       enemy.previous = this.position(enemy);
       return this.advance(enemy);
     });
-    return this.attack();
+    const shots = this.attack();
+    if (waveInProgress && this.pending === 0 && this.enemies.length === 0) this.gold += ECONOMY.waveReward;
+    return shots;
   }
 
   enemyViews(alpha = 1): EnemyView[] {
@@ -199,27 +208,46 @@ export class MazeWorld {
       }
       if (hits > 0) tower.readyAt = this.tick + Math.ceil(SIMULATION.tickRate / shotsPerSecond);
     }
-    if (this.killed !== previousKills) this.enemies = this.enemies.filter((enemy) => enemy.hp > 0);
+    if (this.killed !== previousKills) {
+      this.gold += (this.killed - previousKills) * ECONOMY.killReward;
+      this.enemies = this.enemies.filter((enemy) => enemy.hp > 0);
+    }
     return shots;
   }
 
-  private propose(tool: EditTool, cell: number):
-    | { result: 'ok'; obstacles: Set<number>; nav: Navigation }
+  private propose(tool: EditTool, cell: number, tower?: TowerKind):
+    | { result: 'ok'; goldChange: number; map: MazeMap; obstacles: Set<number>; nav: Navigation }
     | { result: Exclude<EditResult, 'ok'> } {
     if (!Number.isInteger(cell) || cell < 0 || cell >= this.map.width * this.map.height) return { result: 'bounds' };
-    if (this.map.terrain.has(cell)) return { result: 'terrain' };
     if (this.waypoints.includes(cell)) return { result: 'waypoint' };
 
-    const obstacles = new Set(this.placed);
-    if (tool === 'remove') {
-      if (!obstacles.delete(cell)) return { result: 'empty' };
-    } else {
-      if (obstacles.has(cell)) return { result: 'occupied' };
-      if (this.enemies.some((enemy) => enemy.cell === cell || enemy.nextCell === cell)) return { result: 'enemy' };
-      obstacles.add(cell);
-    }
+    const rock = this.map.terrain.has(cell);
+    if (rock && tool !== 'break-rock') return { result: 'terrain' };
 
-    const nav = buildNavigation(this.map, obstacles);
+    let goldChange: number;
+    if (tool === 'break-rock') {
+      if (!rock) return { result: 'no-rock' };
+      goldChange = -ECONOMY.rockRemovalCost;
+    } else if (tool === 'remove') {
+      if (!this.placed.has(cell)) return { result: 'empty' };
+      goldChange = this.towers.has(cell) ? TOWER_REFUND : ECONOMY.wallRefund;
+    } else {
+      if (this.placed.has(cell)) return { result: 'occupied' };
+      if (this.enemies.some((enemy) => enemy.cell === cell || enemy.nextCell === cell)) return { result: 'enemy' };
+      goldChange = -(tower ? ECONOMY.towerCost : ECONOMY.wallCost);
+    }
+    if (this.gold + goldChange < 0) return { result: 'gold' };
+
+    let map = this.map;
+    const obstacles = new Set(this.placed);
+    if (tool === 'break-rock') {
+      const terrain = new Set(map.terrain);
+      terrain.delete(cell);
+      map = { ...map, terrain };
+    } else if (tool === 'remove') obstacles.delete(cell);
+    else obstacles.add(cell);
+
+    const nav = buildNavigation(map, obstacles);
     if (!nav) return { result: 'route' };
 
     // An enemy finishes its current step before following the replacement field.
@@ -228,7 +256,7 @@ export class MazeWorld {
         return { result: 'stranded' };
       }
     }
-    return { result: 'ok', nav, obstacles };
+    return { result: 'ok', goldChange, map, obstacles, nav };
   }
 
   private advance(enemy: Enemy): boolean {

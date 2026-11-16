@@ -157,7 +157,7 @@ form label { display: block; color: #c0cbb8; font-size: .77rem; font-weight: 700
 .generate { width: 100%; justify-content: space-between; padding: 0 10px; margin-top: 7px; }
 .generate svg { color: #a8bc94; }
 
-.tower-picker { display: grid; gap: 5px; margin-bottom: 6px; }
+.tower-picker { display: grid; gap: 5px; }
 .tower-option, .wave-option { display: flex; align-items: center; gap: 9px; text-align: left; }
 .tower-option {
   justify-content: flex-start;
@@ -174,7 +174,16 @@ form label { display: block; color: #c0cbb8; font-size: .77rem; font-weight: 700
 .tower-copy, .wave-description { display: grid; gap: 2px; }
 .tower-copy strong, .wave-description strong { font-size: .78rem; }
 .tower-copy small, .wave-description small { color: var(--muted); font: 600 .69rem/1.28 var(--mono); }
-.tool-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 4px; border: 1px solid #394434; border-radius: 8px; background: #171e16; }
+.gold-balance, .build-cost { color: #f3d385; font: 750 .73rem/1 var(--mono); white-space: nowrap; }
+.gold-balance { margin-left: auto; padding: 6px 8px; border: 1px solid #76633b; border-radius: 5px; background: #352e20; }
+.tower-option .build-cost { margin-left: auto; }
+.action-tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid #394434; border-radius: 8px; background: #171e16; }
+.action-tabs button { min-height: 30px; padding: 0 7px; color: #b4c0ad; font-size: .78rem; border-radius: 5px; }
+.action-tabs button:hover { background: #2a3527; }
+.action-tabs button[aria-selected="true"] { background: #35432b; border-color: #4d613b; color: var(--lime); }
+.skill-action { width: 100%; justify-content: space-between; }
+.skill-action[aria-pressed="true"] { border-color: #947447; background: #3b3222; }
+.tool-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 6px; padding: 4px; border: 1px solid #394434; border-radius: 8px; background: #171e16; }
 .tool-picker button { min-height: 35px; color: #b4c0ad; border-radius: 5px; }
 .tool-picker button:hover { background: #2a3527; }
 .tool-picker button[aria-pressed="true"] { background: #35432b; border-color: #4d613b; color: var(--lime); }
@@ -193,6 +202,7 @@ form label { display: block; color: #c0cbb8; font-size: .77rem; font-weight: 700
 .monster-fast { --unit-color: #a4e7a1; }
 .restart-waves { margin-left: auto; min-height: 32px; }
 .simulation-actions { display: grid; grid-template-columns: 1fr 40px; gap: 6px; }
+.wave-rewards { margin-top: 8px; color: #f3d385; font-size: .72rem; }
 .primary { color: #28351a; background: var(--lime); border-color: #e6ffac; }
 .primary:hover { background: #efffc1; }
 .primary svg { fill: currentColor; }

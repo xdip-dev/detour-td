@@ -1,8 +1,25 @@
 export const MAP_SIZE = { width: 24, height: 18 };
 export const GENERATOR_VERSION = 1;
-export const DEFAULT_SEED = 'LIME-018';
+export const DEFAULT_SEED = 'LIME-019';
 
 export const SIMULATION = { tickRate: 30 } as const;
+
+export const ECONOMY = {
+  startingGold: 50,
+  waveReward: 10,
+  killReward: 1,
+  towerCost: 10,
+  towerRefundRate: 0.75,
+  wallCost: 1,
+  wallRefund: 1,
+  rockRemovalCost: 20,
+} as const;
+
+export function calculateTowerRefund(cost: number, rate: number): number {
+  return Math.ceil(cost * rate);
+}
+
+export const TOWER_REFUND = calculateTowerRefund(ECONOMY.towerCost, ECONOMY.towerRefundRate);
 
 export const TOWERS = {
   short: { damage: 5, range: 2, targets: 1, shotsPerSecond: 1.5 },

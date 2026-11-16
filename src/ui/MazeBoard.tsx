@@ -6,7 +6,7 @@ import type { BoardControls, BuildTool } from '../rendering/mazeScene';
 
 interface Props {
   world: MazeWorld;
-  tool: BuildTool;
+  tool: BuildTool | null;
   showRoute: boolean;
   paused: boolean;
   onEdit: (tool: BuildTool, cell: number) => void;
@@ -68,7 +68,9 @@ export function MazeBoard({ world, tool, showRoute, paused, onEdit, onStats }: P
       case 'ArrowUp': y = Math.max(0, y - 1); break;
       case 'ArrowDown': y = Math.min(map.height - 1, y + 1); break;
       case 'Enter':
-      case ' ': onEdit(tool, selection.current); break;
+      case ' ':
+        if (tool !== null && (tool !== 'break-rock' || !event.repeat)) onEdit(tool, selection.current);
+        break;
       default: return;
     }
     event.preventDefault();
@@ -82,7 +84,9 @@ export function MazeBoard({ world, tool, showRoute, paused, onEdit, onStats }: P
         if (parent.current?.matches(':focus-visible')) hover(selection.current);
       }} onBlur={() => hover(null)}
       onPointerMove={(event) => hover(pointToCell(event))} onPointerLeave={() => hover(null)}
-      onClick={(event) => edit(event, tool)} onContextMenu={(event) => {
+      onClick={(event) => {
+        if (tool !== null) edit(event, tool);
+      }} onContextMenu={(event) => {
         event.preventDefault();
         edit(event, 'remove');
       }}>
