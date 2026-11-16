@@ -8,6 +8,7 @@ const paths = {
   remove: 'm4 13 9-9a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-9 9H9l-5-5a1 1 0 0 1 0-2zm4-4 7 7m-4 4h10',
   play: 'm8 5 12 7-12 7z',
   pause: 'M9 5H6v14h3zm9 0h-3v14h3z',
+  restart: 'M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.2 7',
   arrow: 'M4 12h15m-6-6 6 6-6 6',
   hint: 'M12 11v5m0-8h.01M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z',
 } as const;

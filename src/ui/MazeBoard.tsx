@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { cellAt, cellPoint } from '../game/grid';
-import type { EditTool, MazeWorld, RunStats } from '../game/world';
-import type { BoardControls } from '../rendering/mazeScene';
+import type { MazeWorld, RunStats } from '../game/world';
+import type { BoardControls, BuildTool } from '../rendering/mazeScene';
 
 interface Props {
   world: MazeWorld;
-  tool: EditTool;
+  tool: BuildTool;
   showRoute: boolean;
   paused: boolean;
-  onEdit: (tool: EditTool, cell: number) => void;
+  onEdit: (tool: BuildTool, cell: number) => void;
   onStats: (stats: RunStats) => void;
 }
 
@@ -52,7 +52,7 @@ export function MazeBoard({ world, tool, showRoute, paused, onEdit, onStats }: P
     if (cell !== null) selection.current = cell;
   }
 
-  function edit(event: MouseEvent<HTMLDivElement>, mode: EditTool) {
+  function edit(event: MouseEvent<HTMLDivElement>, mode: BuildTool) {
     const cell = pointToCell(event);
     if (cell !== null) {
       hover(cell);

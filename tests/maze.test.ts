@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GENERATOR_VERSION, SIMULATION } from '../src/game/config';
+import { GENERATOR_VERSION, MONSTERS, SIMULATION, TOWERS, WAVES } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import { cellAt, itinerary, neighbors } from '../src/game/grid';
 import type { MazeMap } from '../src/game/grid';
@@ -27,6 +27,10 @@ function toFinish(world: MazeWorld): void {
     world.step();
   }
   throw new Error('The monsters did not finish.');
+}
+
+function step(world: MazeWorld, ticks: number): void {
+  for (let i = 0; i < ticks; i++) world.step();
 }
 
 describe('generation', () => {
@@ -58,23 +62,23 @@ describe('generation', () => {
 describe('ordered checkpoint simulation', () => {
   it('ignores checkpoint 3 and the exit encountered before the first checkpoint', () => {
     const world = new MazeWorld(fixture('S3E12'));
-    world.dispatch({ type: 'send' });
+    world.dispatch({ type: 'start-wave' });
 
     // The first monster has just passed both 3 and the exit on the way to 1.
-    for (let i = 0; i < 11; i++) world.step();
+    step(world, 22);
     expect(world.enemyViews()[0]).toMatchObject({ id: 0, nextCheckpoint: 0 });
     expect(world.enemyViews()[0].x).toBeGreaterThan(2);
     expect(world.stats().segmentsReached).toEqual([0, 0, 0, 0]);
 
     // Once 1 and 2 are reached, passing the exit again still does not finish.
-    for (let i = 0; i < 18; i++) world.step();
+    step(world, 39);
     expect(world.enemyViews()[0]).toMatchObject({ id: 0, nextCheckpoint: 2 });
     expect(world.enemyViews()[0].x).toBeLessThan(2);
     expect(world.stats().finished).toBe(0);
 
     toFinish(world);
-    expect(world.stats().finished).toBe(SIMULATION.batchSize);
-    expect(world.stats().segmentsReached).toEqual(Array(4).fill(SIMULATION.batchSize));
+    expect(world.stats().finished).toBe(WAVES[0].count);
+    expect(world.stats().segmentsReached).toEqual(Array(4).fill(WAVES[0].count));
   });
 
   it('refuses to close the only valid path or build on a waypoint or natural rock', () => {
@@ -83,8 +87,9 @@ describe('ordered checkpoint simulation', () => {
     expect(world.dispatch({ type: 'place', cell: map.checkpoints[0] })).toBe('waypoint');
     expect(world.dispatch({ type: 'place', cell: cellAt(map, 1, 1) })).toBe('terrain');
     expect(world.preview('place', 1)).toBe('route');
-    expect(world.dispatch({ type: 'place', cell: 1 })).toBe('route');
+    expect(world.dispatch({ type: 'place', cell: 1, tower: 'short' })).toBe('route');
     expect(world.obstacles.size).toBe(0);
+    expect(world.towerAt(1)).toBeUndefined();
     expect(world.navigation.distance).toBe(5);
     expect(world.revision).toBe(0);
   });
@@ -93,7 +98,7 @@ describe('ordered checkpoint simulation', () => {
     const map = fixture('.......', 'S..123E', '.......');
     const world = new MazeWorld(map);
     const original = world.navigation.distance;
-    world.dispatch({ type: 'send' });
+    world.dispatch({ type: 'start-wave' });
     world.step();
 
     const position = world.enemyViews()[0];
@@ -115,7 +120,7 @@ describe('ordered checkpoint simulation', () => {
     expect(world.enemyViews()[0].y).not.toBe(1);
 
     toFinish(world);
-    expect(world.stats().finished).toBe(SIMULATION.batchSize);
+    expect(world.stats().finished).toBe(WAVES[0].count);
     expect(world.dispatch({ type: 'remove', cell: wall })).toBe('ok');
     expect(world.navigation.distance).toBe(original);
   });
@@ -123,14 +128,138 @@ describe('ordered checkpoint simulation', () => {
   it('refuses to strand an active monster even if a new spawn still has a route', () => {
     const map = fixture('S.....123E', '.#####.###', '.......###');
     const world = new MazeWorld(map);
-    world.dispatch({ type: 'send' });
-    for (let i = 0; i < 10; i++) world.step();
+    world.dispatch({ type: 'start-wave' });
+    step(world, 20);
 
     expect(world.dispatch({ type: 'place', cell: 1 })).toBe('ok');
     expect(buildNavigation(map, new Set([1, 5]))).toBeDefined();
-    expect(world.dispatch({ type: 'place', cell: 5 })).toBe('stranded');
+    expect(world.dispatch({ type: 'place', cell: 5, tower: 'long' })).toBe('stranded');
     expect([...world.obstacles]).toEqual([1]);
     toFinish(world);
-    expect(world.stats().finished).toBe(SIMULATION.batchSize);
+    expect(world.stats().finished).toBe(WAVES[0].count);
+  });
+});
+
+const straightRoute = `S${'.'.repeat(30)}123E`;
+const combatMap = fixture(straightRoute, '.'.repeat(straightRoute.length));
+
+describe('waves', () => {
+  it('spawns each configured group in order with the specified spacing and speed', () => {
+    const world = new MazeWorld(combatMap);
+    const start = () => world.dispatch({ type: 'start-wave' });
+    let total = 0;
+    for (const [index, wave] of WAVES.entries()) {
+      const monster = MONSTERS[wave.monster];
+      const interval = Math.ceil(wave.spacing * SIMULATION.tickRate / monster.cellsPerSecond);
+      expect(start()).toBe(true);
+      expect(world.stats()).toMatchObject({ wave: index + 1, waiting: wave.count, active: 0 });
+      expect(start()).toBe(false);
+      world.step();
+      const first = world.enemyViews()[0];
+      expect(first).toMatchObject({ kind: wave.monster, hp: monster.hp });
+      expect(first.x).toBeCloseTo(monster.cellsPerSecond / SIMULATION.tickRate);
+      step(world, interval - 1);
+      expect(world.stats().active).toBe(1);
+      world.step();
+      const [leading, following] = world.enemyViews();
+      expect(leading.x - following.x).toBeCloseTo(wave.spacing);
+      toFinish(world);
+      total += wave.count;
+      expect(world.stats()).toMatchObject({ finished: total, killed: 0, active: 0, waiting: 0 });
+    }
+    expect(start()).toBe(false);
+  });
+
+  it.each(['during', 'after'] as const)('restarts %s the sequence with the same layout and fresh combat', (when) => {
+    const world = new MazeWorld(combatMap);
+    const tower = cellAt(combatMap, 0, 1);
+    const wall = cellAt(combatMap, 12, 0);
+    expect(world.dispatch({ type: 'place', cell: tower, tower: 'short' })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: wall })).toBe('ok');
+    const navigation = world.navigation;
+
+    for (let i = 0; i < WAVES.length; i++) {
+      expect(world.dispatch({ type: 'start-wave' })).toBe(true);
+      if (when === 'during' && i === 1) {
+        world.step();
+        expect(world.stats()).toMatchObject({ active: 1, waiting: WAVES[i].count - 1 });
+        break;
+      }
+      toFinish(world);
+    }
+    expect(world.stats().finished).toBeGreaterThan(0);
+    if (when === 'after') expect(world.stats().killed).toBeGreaterThan(0);
+
+    expect(world.dispatch({ type: 'restart-waves' })).toBe(true);
+    expect(world.stats()).toEqual({
+      wave: 1, active: 0, waiting: WAVES[0].count, finished: 0, killed: 0,
+      segmentsReached: [0, 0, 0, 0],
+    });
+    expect(world.obstacles).toEqual(new Set([tower, wall]));
+    expect(world.towerAt(tower)).toBe('short');
+    expect(world.navigation).toBe(navigation);
+    expect(world.step()).toHaveLength(1);
+    expect(world.enemyViews()).toMatchObject([{ id: 0, kind: 'heavy', hp: MONSTERS.heavy.hp - TOWERS.short.damage }]);
+    toFinish(world);
+    expect(world.dispatch({ type: 'start-wave' })).toBe(true);
+    expect(world.stats().wave).toBe(2);
+  });
+});
+
+describe('tower combat', () => {
+  it.each([
+    { kind: 'short', x: 2, firstShot: 3 },
+    { kind: 'long', x: 9, firstShot: 11 },
+  ] as const)('uses the circular range and damage of a $kind tower', ({ kind, x, firstShot }) => {
+    const world = new MazeWorld(combatMap);
+    const tower = TOWERS[kind];
+    const cell = cellAt(combatMap, x, 1);
+    expect(world.dispatch({ type: 'place', cell, tower: kind })).toBe('ok');
+    expect(world.towerAt(cell)).toBe(kind);
+    expect(world.obstacles.has(cell)).toBe(true);
+    world.dispatch({ type: 'start-wave' });
+    for (let i = 1; i < firstShot; i++) expect(world.step()).toEqual([]);
+    expect(world.step()).toHaveLength(1);
+    expect(world.enemyViews()[0].hp).toBe(MONSTERS.heavy.hp - tower.damage);
+    expect(world.dispatch({ type: 'remove', cell })).toBe('ok');
+    expect(world.towerAt(cell)).toBeUndefined();
+    expect(world.obstacles.has(cell)).toBe(false);
+    step(world, SIMULATION.tickRate);
+    expect(world.enemyViews()[0].hp).toBe(MONSTERS.heavy.hp - tower.damage);
+  });
+
+  it('hits two distinct targets per volley and waits for its firing cooldown', () => {
+    const world = new MazeWorld(combatMap);
+    const cell = cellAt(combatMap, 2, 1);
+    expect(world.dispatch({ type: 'place', cell, tower: 'dual' })).toBe('ok');
+    world.dispatch({ type: 'start-wave' });
+    expect(world.step()).toHaveLength(1);
+    for (let i = 0; i < SIMULATION.tickRate - 1; i++) expect(world.step()).toEqual([]);
+    expect(world.enemyViews().map(({ hp }) => hp)).toEqual([17, 20]);
+    const shots = world.step();
+    expect(shots).toHaveLength(2);
+    expect(shots[0].target).not.toEqual(shots[1].target);
+    expect(world.enemyViews().map(({ hp }) => hp)).toEqual([14, 17]);
+  });
+
+  it('counts a killed monster once and frees the wave when the last one is killed', () => {
+    const world = new MazeWorld(combatMap);
+    const cells = [cellAt(combatMap, 0, 1), cellAt(combatMap, 1, 1)];
+    for (const cell of cells) expect(world.dispatch({ type: 'place', cell, tower: 'short' })).toBe('ok');
+    let total = 0;
+    for (const wave of WAVES.slice(0, 2)) {
+      expect(world.dispatch({ type: 'start-wave' })).toBe(true);
+      toFinish(world);
+      total += wave.count;
+      expect(world.stats().finished + world.stats().killed).toBe(total);
+    }
+    const before = world.stats();
+    world.dispatch({ type: 'start-wave' });
+    expect(world.step()).toHaveLength(1);
+    expect(world.stats()).toMatchObject({ active: 0, killed: before.killed + 1, finished: before.finished });
+    toFinish(world);
+    expect(world.stats()).toMatchObject({
+      active: 0, waiting: 0, killed: before.killed + WAVES[2].count, finished: before.finished,
+    });
   });
 });
