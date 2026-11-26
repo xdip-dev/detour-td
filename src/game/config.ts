@@ -1,6 +1,7 @@
 export const MAP_SIZE = { width: 24, height: 18 };
-export const GENERATOR_VERSION = 1;
+export const GENERATOR_VERSION = 2;
 export const DEFAULT_SEED = 'LIME-019';
+export const MAP_CHECKPOINTS = { minCount: 3, maxCount: 6, minDistance: 3 } as const;
 
 export const GAME = { startingLives: 10, escapeDamage: 1 } as const;
 
@@ -24,7 +25,7 @@ export function calculateTowerRefund(cost: number, rate: number): number {
 export const TOWER_REFUND = calculateTowerRefund(ECONOMY.towerCost, ECONOMY.towerRefundRate);
 
 export const TOWERS = {
-  short: { damage: 3, range: 2, targets: 1, shotsPerSecond: 1.5, blastRadius: 1 },
+  short: { damage: 3, range: 1.5, shotsPerSecond: 1.5 },
   freeze: { damage: 1, range: 3, targets: 1, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
   dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
   long: { damage: 1, range: 8, targets: 1, shotsPerSecond: 3 },

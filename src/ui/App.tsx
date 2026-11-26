@@ -75,7 +75,7 @@ export function App() {
         <div className="intro">
           <div className="eyebrow"><span /> Terrain d’essai</div>
           <h1>Le labyrinthe<span>.</span></h1>
-          <p>Construisez le détour et défendez-le. Les monstres doivent franchir les trois balises dans l’ordre.</p>
+          <p>Construisez le détour et défendez-le. Les monstres doivent franchir toutes les balises dans l’ordre.</p>
         </div>
         <Workbench key={session.serial} seed={session.seed} hint={session.hint} onGenerate={generate} />
         <footer className="footer">
@@ -280,9 +280,13 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
                     <span className="tower-swatch" />
                     <span className="tower-copy">
                       <strong>{TOWER_LABELS[kind]}</strong>
-                      <small>{tower.range} cases · {tower.damage} dégâts · {tower.targets} {tower.targets > 1 ? 'cibles' : 'cible'} · {format.format(tower.shotsPerSecond)} tir/s</small>
+                      <small>
+                        {format.format(tower.range)} cases · {tower.damage} dégâts ·{' '}
+                        {'targets' in tower && <>{tower.targets} {tower.targets > 1 ? 'cibles' : 'cible'} · </>}
+                        {format.format(tower.shotsPerSecond)} tir/s
+                      </small>
                       {kind === 'freeze' && <small>Ralentit de {TOWERS.freeze.slowFraction * 100} % pendant {TOWERS.freeze.slowSeconds} s, sans cumul</small>}
-                      {kind === 'short' && <small>Explosion : rayon de {TOWERS.short.blastRadius} case, toutes les cibles</small>}
+                      {kind === 'short' && <small>Explosion centrée sur la tour, toutes les cibles à portée</small>}
                     </span>
                     <span className="build-cost">{ECONOMY.towerCost} or</span>
                   </button>

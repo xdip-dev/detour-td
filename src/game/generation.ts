@@ -1,4 +1,4 @@
-import { GENERATOR_VERSION, MAP_SIZE } from './config';
+import { GENERATOR_VERSION, MAP_CHECKPOINTS, MAP_SIZE } from './config';
 import { cellAt, neighbors } from './grid';
 import type { GridSize, MazeMap, Point } from './grid';
 
@@ -11,14 +11,26 @@ export function generateMap(seed: string, size: GridSize = MAP_SIZE): MazeMap {
   const random = seededRandom(`${GENERATOR_VERSION}:${seed}`);
   const pick = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const band = (length: number, fraction: number) => Math.round((length - 1) * fraction);
-  const jitter = (value: number) => value + pick(-1, 1);
-  const waypoints: readonly Point[] = [
-    { x: 1, y: pick(band(height, 0.46), height - 3) },
-    { x: jitter(band(width, 0.25)), y: jitter(band(height, 0.24)) },
-    { x: jitter(band(width, 0.53)), y: jitter(band(height, 0.75)) },
-    { x: jitter(band(width, 0.78)), y: jitter(band(height, 0.28)) },
-    { x: width - 2, y: pick(band(height, 0.48), height - 3) },
-  ];
+  const spawn = { x: 1, y: pick(band(height, 0.46), height - 3) };
+  const exit = { x: width - 2, y: pick(band(height, 0.48), height - 3) };
+  const { minCount, maxCount, minDistance } = MAP_CHECKPOINTS;
+  const checkpointCount = pick(minCount, maxCount);
+  const checkpoints: Point[] = [];
+  let candidates: Point[] = [];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      if ((x === spawn.x && y === spawn.y) || (x === exit.x && y === exit.y)) continue;
+      candidates.push({ x, y });
+    }
+  }
+  // The smallest grid starts with 94 candidates. Each pick removes at most 13
+  // (distance < 3 using cardinal moves), so even the sixth pick has room.
+  for (let i = 0; i < checkpointCount; i++) {
+    const point = candidates[pick(0, candidates.length - 1)];
+    checkpoints.push(point);
+    candidates = candidates.filter(({ x, y }) => Math.abs(x - point.x) + Math.abs(y - point.y) >= minDistance);
+  }
+  const waypoints = [spawn, ...checkpoints, exit];
 
   const terrain = new Set<number>();
   for (let i = 0; i < Math.floor(width * height * 0.052); i++) {
@@ -43,16 +55,15 @@ export function generateMap(seed: string, size: GridSize = MAP_SIZE): MazeMap {
     terrain.delete(cellAt(size, x, y));
   }
 
-  const [spawn, first, second, third, exit] = waypoints.map(({ x, y }) => cellAt(size, x, y));
   return {
     width,
     height,
     seed,
     version: GENERATOR_VERSION,
     terrain,
-    spawn,
-    checkpoints: [first, second, third],
-    exit,
+    spawn: cellAt(size, spawn.x, spawn.y),
+    checkpoints: checkpoints.map(({ x, y }) => cellAt(size, x, y)),
+    exit: cellAt(size, exit.x, exit.y),
   };
 }
 

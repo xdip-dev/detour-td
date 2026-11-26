@@ -237,11 +237,13 @@ export function mountMaze(
         const alpha = (expiresAt - this.elapsedTicks) / SHOT_TICKS;
         const color = TOWER_COLORS[shot.kind];
         if (shot.kind === 'short') {
-          g.fillStyle(color, alpha * 0.2).fillCircle(x, y, TOWERS.short.blastRadius * TILE);
-          g.lineStyle(2, color, alpha).strokeCircle(x, y, TOWERS.short.blastRadius * TILE);
+          const radius = TOWERS.short.range * TILE;
+          g.fillStyle(color, alpha * 0.2).fillCircle(x, y, radius);
+          g.lineStyle(2, color, alpha).strokeCircle(x, y, radius);
+        } else {
+          g.lineStyle(5, color, alpha * 0.36).lineBetween(from.x, from.y, x, y);
+          g.lineStyle(2, color, alpha).lineBetween(from.x, from.y, x, y);
         }
-        g.lineStyle(5, color, alpha * 0.36).lineBetween(from.x, from.y, x, y);
-        g.lineStyle(2, color, alpha).lineBetween(from.x, from.y, x, y);
         g.fillStyle(0xffffff, alpha).fillRect(x - 2, y - 2, 4, 4);
       }
     }

@@ -122,14 +122,23 @@ describe('useful damage and tower roles', () => {
     expect(world.stats().killed - before.killed).toBe(1);
   });
 
-  it('explodes around the target, hits each living victim once and includes victims outside tower range', () => {
+  it('fires one blast centered on the tower and hits only enemies in range, once each', () => {
     const world = combat('short');
-    state(world).enemies = [enemy(100, 2, 2), enemy(101, 3, 2), enemy(102, 4, 20)];
+    const { damage } = TOWERS.short;
+    // The tower stands on (1, 1); enemies stand on (x, 0).
+    const near = enemy(100, 2, damage / 2);
+    const opposite = enemy(101, 0);
+    const outside = enemy(102, 3);
+    state(world).enemies = [near, opposite, outside];
     const before = world.stats();
-    expect(world.step()).toHaveLength(1);
-    expect(world.stats().damage - before.damage).toBe(4);
-    expect(world.stats().killed - before.killed).toBe(2);
-    expect(world.enemyViews()).toMatchObject([{ id: 102, hp: 20 }]);
+    expect(world.step()).toEqual([{ cell: 81, kind: 'short', target: { x: 1, y: 1 } }]);
+    expect(world.stats().damage - before.damage).toBe(damage / 2 + damage);
+    expect(world.stats().killed - before.killed).toBe(1);
+    expect(world.enemyViews()).toMatchObject([
+      { id: 101, hp: MONSTERS.heavy.hp - damage },
+      { id: 102, hp: MONSTERS.heavy.hp },
+    ]);
+    expect(world.step()).toEqual([]);
   });
 
   it('reports simultaneous escapes and kills separately, and stops before attacking on lethal escape', () => {

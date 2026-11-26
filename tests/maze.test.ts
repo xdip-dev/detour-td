@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ECONOMY, GENERATOR_VERSION, WAVES } from '../src/game/config';
-import { generateMap } from '../src/game/generation';
-import { cellAt, itinerary, neighbors } from '../src/game/grid';
+import { cellAt } from '../src/game/grid';
 import type { MazeMap } from '../src/game/grid';
-import { buildNavigation } from '../src/game/navigation';
 import { MazeWorld } from '../src/game/world';
 
 // These scenarios depend on specific prices, movement and firing timings.
@@ -69,33 +67,6 @@ function toFinish(world: MazeWorld): void {
 function step(world: MazeWorld, ticks: number): void {
   for (let i = 0; i < ticks; i++) world.step();
 }
-
-describe('generation', () => {
-  it('reproduces the same terrain and ordered waypoints for a seed and version', () => {
-    const size = { width: 24, height: 18 };
-    const map = generateMap('LIME-018', size);
-    expect(map.version).toBe(GENERATOR_VERSION);
-    expect(generateMap('LIME-018', size)).toEqual(map);
-    expect(generateMap('LIME-019', size).terrain).not.toEqual(map.terrain);
-    expect(generateMap('δ ☀', size)).toEqual(generateMap('δ ☀', size));
-  });
-
-  it('generates legal ordered routes across 2,000 seeds and three map sizes', () => {
-    const sizes = [{ width: 14, height: 10 }, { width: 24, height: 18 }, { width: 32, height: 22 }];
-    for (let i = 0; i < 2_000; i++) {
-      const map = generateMap(`seed-${i}`, sizes[i % sizes.length]);
-      const points = itinerary(map);
-      const navigation = buildNavigation(map, new Set());
-      if (new Set(points).size !== 5 || !navigation) throw new Error(`Unreachable waypoints: ${map.seed}`);
-      navigation.routes.forEach((route, segment) => {
-        if (route[0] !== points[segment] || route.at(-1) !== points[segment + 1] ||
-          route.some((cell, j) => map.terrain.has(cell) || (j > 0 && !neighbors(map, route[j - 1]).includes(cell)))) {
-          throw new Error(`Invalid segment ${segment + 1}: ${map.seed}`);
-        }
-      });
-    }
-  });
-});
 
 describe('ordered checkpoint simulation', () => {
   it('ignores checkpoint 3 and the exit encountered before the first checkpoint', () => {

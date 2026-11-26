@@ -250,29 +250,31 @@ export class MazeWorld {
     const previousKills = this.killed;
     for (const [cell, tower] of this.towers) {
       if (this.tick < tower.readyAt) continue;
-      const { damage, range, targets: limit, shotsPerSecond } = TOWERS[tower.kind];
-      const { x, y } = cellPoint(this.map, cell);
+      const stats = TOWERS[tower.kind];
+      const { damage, range, shotsPerSecond } = stats;
+      // The explosion has no target limit: it hits every enemy in range, centred on the tower.
+      const limit = 'targets' in stats ? stats.targets : undefined;
+      const center = cellPoint(this.map, cell);
       let hits = 0;
       // Enemies stay in spawn order. Later towers can only target survivors.
       for (const { enemy, position } of targets) {
-        if (enemy.hp <= 0 || (position.x - x) ** 2 + (position.y - y) ** 2 > range ** 2) continue;
-        const victims = tower.kind === 'short'
-          ? targets.filter(t => (t.position.x - position.x) ** 2 + (t.position.y - position.y) ** 2 <= TOWERS.short.blastRadius ** 2)
-          : [{ enemy, position }];
-        for (const victim of victims) {
-          if (victim.enemy.hp <= 0) continue;
-          const useful = Math.min(damage, victim.enemy.hp);
-          victim.enemy.hp -= useful;
-          this.damage += useful;
-          if (victim.enemy.hp === 0) {
-            this.killed++;
-            this.outcomes.push({ point: victim.position, escaped: false });
-          } else if (tower.kind === 'freeze') victim.enemy.slowedUntil = this.tick + Math.ceil(TOWERS.freeze.slowSeconds * SIMULATION.tickRate);
+        if (enemy.hp <= 0 || (position.x - center.x) ** 2 + (position.y - center.y) ** 2 > range ** 2) continue;
+        const useful = Math.min(damage, enemy.hp);
+        enemy.hp -= useful;
+        this.damage += useful;
+        if (enemy.hp === 0) {
+          this.killed++;
+          this.outcomes.push({ point: position, escaped: false });
+        } else if (tower.kind === 'freeze') {
+          enemy.slowedUntil = this.tick + Math.ceil(TOWERS.freeze.slowSeconds * SIMULATION.tickRate);
         }
-        shots.push({ cell, kind: tower.kind, target: position });
+        if (limit !== undefined) shots.push({ cell, kind: tower.kind, target: position });
         if (++hits === limit) break;
       }
-      if (hits > 0) tower.readyAt = this.tick + Math.ceil(SIMULATION.tickRate / shotsPerSecond);
+      if (hits > 0) {
+        if (limit === undefined) shots.push({ cell, kind: tower.kind, target: center });
+        tower.readyAt = this.tick + Math.ceil(SIMULATION.tickRate / shotsPerSecond);
+      }
     }
     if (this.killed !== previousKills) {
       this.gold += (this.killed - previousKills) * ECONOMY.killReward;

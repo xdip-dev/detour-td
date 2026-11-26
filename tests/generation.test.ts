@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { GENERATOR_VERSION, MAP_SIZE } from '../src/game/config';
+import { generateMap } from '../src/game/generation';
+import { cellPoint, itinerary, neighbors } from '../src/game/grid';
+import { buildNavigation } from '../src/game/navigation';
+
+const generationSampleCount = 2_000;
+const generationSizes = [{ width: 14, height: 10 }, { width: 24, height: 18 }, { width: 32, height: 22 }];
+
+describe('generation', () => {
+  it('reproduces the same terrain and ordered waypoints for a seed and version', () => {
+    const [size] = generationSizes;
+    const map = generateMap('LIME-018', size);
+    expect(map.version).toBe(GENERATOR_VERSION);
+    expect(generateMap('LIME-018')).toMatchObject(MAP_SIZE);
+    expect(generateMap('LIME-018', size)).toEqual(map);
+    const otherMaps = ['LIME-019', 'δ ☀'].map(seed => generateMap(seed, size));
+    expect(otherMaps.some(other =>
+      itinerary(other).some((cell, index) => cell !== itinerary(map)[index]) ||
+      other.terrain.size !== map.terrain.size ||
+      [...other.terrain].some(cell => !map.terrain.has(cell)),
+    )).toBe(true);
+    expect(generateMap('δ ☀', size)).toEqual(generateMap('δ ☀', size));
+  });
+
+  it('generates legal ordered routes across 2,000 seeds and three map sizes', () => {
+    const countsBySize = generationSizes.map(() => new Set<number>());
+    for (let i = 0; i < generationSampleCount; i++) {
+      const sizeIndex = i % generationSizes.length;
+      const map = generateMap(`seed-${i}`, generationSizes[sizeIndex]);
+      const points = itinerary(map);
+      const navigation = buildNavigation(map, new Set());
+      if (new Set(points).size !== points.length || navigation?.routes.length !== points.length - 1) {
+        throw new Error(`Invalid waypoints: ${map.seed}`);
+      }
+      countsBySize[sizeIndex].add(map.checkpoints.length);
+      const checkpoints = map.checkpoints.map(cell => cellPoint(map, cell));
+      checkpoints.forEach(({ x, y }, index) => {
+        for (const other of checkpoints.slice(0, index)) {
+          if (Math.abs(x - other.x) + Math.abs(y - other.y) < 3) {
+            throw new Error(`Checkpoints too close: ${map.seed}`);
+          }
+        }
+      });
+      navigation.routes.forEach((route, segment) => {
+        if (route[0] !== points[segment] || route.at(-1) !== points[segment + 1] ||
+          route.some((cell, j) => map.terrain.has(cell) || (j > 0 && !neighbors(map, route[j - 1]).includes(cell)))) {
+          throw new Error(`Invalid segment ${segment + 1}: ${map.seed}`);
+        }
+      });
+    }
+    countsBySize.forEach(counts => expect(counts).toEqual(new Set([3, 4, 5, 6])));
+  });
+
+  it('allows the first three checkpoints to appear in any quadrant', () => {
+    const quadrantsByIndex = Array.from({ length: 3 }, () => new Set<number>());
+    for (let i = 0; i < 64; i++) {
+      const map = generateMap(`quadrants-${i}`);
+      map.checkpoints.slice(0, 3).forEach((cell, index) => {
+        const { x, y } = cellPoint(map, cell);
+        quadrantsByIndex[index].add(Number(x >= map.width / 2) + 2 * Number(y >= map.height / 2));
+      });
+    }
+    quadrantsByIndex.forEach(quadrants => expect(quadrants.size).toBe(4));
+  });
+});

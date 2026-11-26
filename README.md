@@ -9,8 +9,8 @@ npm run dev
 
 Prérequis : Node.js 22.12+ (branche 22), 24 ou 26+. Ouvrez l’adresse affichée par Vite, généralement [localhost:5173](http://localhost:5173).
 
-1. Choisissez une seed ou utilisez le bouton aléatoire. Le lien partage uniquement la seed et la version du générateur (toujours v1, cartes inchangées).
-2. En préparation, placez des murs et les quatre types de tours. Le trajet doit traverser les trois balises dans l’ordre. Survolez pour inspecter les portées ; flèches et Entrée permettent aussi de construire. Clic droit retire une construction.
+1. Choisissez une seed ou utilisez le bouton aléatoire. Le générateur v2 place de 3 à 6 balises selon la seed, à au moins 3 déplacements horizontaux ou verticaux les unes des autres. Le lien partage la seed et la version du générateur.
+2. En préparation, placez des murs et les quatre types de tours. Le trajet doit traverser toutes les balises dans l’ordre. Survolez pour inspecter les portées ; flèches et Entrée permettent aussi de construire. Clic droit retire une construction.
 3. Consultez la composition, puis lancez chaque vague manuellement. Toute construction, vente ou destruction de rocher est verrouillée pendant le combat, même en pause ou entre deux apparitions. La pause, le tracé, l’inspection et la vitesse ×1/×2 restent disponibles.
 4. Entre les vagues, dépensez les gains et réorganisez le labyrinthe. Chaque fuite coûte une vie, quelle que soit la famille. À zéro vie, la défaite arrête immédiatement le combat. Survivre à la cinquième vague donne la victoire.
 5. Le bilan présente les dégâts utiles, éliminations, échappés, vies et vagues terminées. **Rejouer la même seed** (ou **Recommencer la partie** en combat) restaure le terrain d’origine, rochers compris, 50 or et 10 vies, retire les constructions et remet tous les compteurs à zéro. La première vague attend votre lancement.
@@ -30,7 +30,7 @@ Toutes les valeurs sont centralisées dans [config.ts](src/game/config.ts), à a
 | Tir précis (`long`) | 8 | 1 | 3 | Monocible, longue couverture |
 | Multishot (`dual`) | 4 | 3 par cible | 1 | Deux cibles distinctes |
 | Gel (`freeze`) | 3 | 1 | 1 | Vitesse −35 % pendant 2 s, durée rafraîchie sans cumul |
-| Explosion (`short`) | 2 | 3 par victime | 1,5 | Rayon de 1 case autour de la cible, sans limite de victimes |
+| Explosion (`short`) | 1,5 | 3 par victime | 1,5 | Explosion centrée sur la tour, sans limite de victimes dans sa portée |
 
 | Famille | PV | Vitesse (cases/s) |
 | --- | ---: | ---: |

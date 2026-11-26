@@ -7,11 +7,11 @@ it('plays five waves with a mixed defense on the default seed', () => {
   const world = new MazeWorld(generateMap('LIME-019'));
   // A reproducible legal command sequence, also played through in the browser.
   const builds: readonly (readonly [number, TowerKind])[][] = [
-    [[180, 'long'], [127, 'freeze'], [164, 'short'], [212, 'dual'], [203, 'long']],
-    [[204, 'long']],
-    [[179, 'long'], [151, 'dual']],
-    [[184, 'long'], [211, 'dual']],
-    [[202, 'long'], [173, 'dual']],
+    [[248, 'long'], [229, 'freeze'], [204, 'short'], [228, 'dual'], [249, 'long']],
+    [[250, 'long']],
+    [[251, 'long'], [230, 'dual']],
+    [[206, 'long'], [231, 'dual']],
+    [[227, 'long'], [232, 'dual']],
   ];
   for (const preparation of builds) {
     for (const [cell, tower] of preparation) {
