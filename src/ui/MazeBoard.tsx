@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { cellAt, cellPoint } from '../game/grid';
 import type { MazeWorld, RunStats } from '../game/world';
-import type { BoardControls, BuildTool } from '../rendering/mazeScene';
+import type { BoardControls, BuildTool, CombatSpeed } from '../rendering/mazeScene';
 
 interface Props {
   world: MazeWorld;
@@ -10,7 +10,7 @@ interface Props {
   showRoute: boolean;
   paused: boolean;
   locked: boolean;
-  speed: 1 | 2;
+  speed: CombatSpeed;
   onEdit: (tool: BuildTool, cell: number) => void;
   onStats: (stats: RunStats) => void;
 }

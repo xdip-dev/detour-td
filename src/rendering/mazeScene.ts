@@ -3,7 +3,7 @@ import { MONSTERS, SIMULATION, TOWERS } from '../game/config';
 import type { MonsterKind, TowerKind } from '../game/config';
 import { cellPoint, itinerary } from '../game/grid';
 import type { Point } from '../game/grid';
-import type { EditTool, MazeWorld, RunStats, Shot } from '../game/world';
+import type { CombatOutcome, EditTool, MazeWorld, RunStats, Shot } from '../game/world';
 
 const TILE = 32;
 const HALF = TILE / 2;
@@ -15,17 +15,27 @@ const MONSTER_STYLE: Record<MonsterKind, { color: number; size: number }> = {
   heavy: { color: 0xd0b2fb, size: 10 },
   standard: { color: 0xf3bd78, size: 8 },
   fast: { color: 0xa4e7a1, size: 6 },
+  brute: { color: 0xff8f8f, size: 11 },
+  boss: { color: 0xff5f7a, size: 14 },
 };
 const SHOT_TICKS = 8;
+// Kill marker: a small fading ring and a rising "+N" (about 0.4 s at ×1), distinct from shots, blasts and exits.
+const KILL_TICKS = 12;
+const KILL_COLOR = 0xb8f5e4;
+const EXIT_TICKS = 18;
+const FLASH_TICKS = 6;
+const FLOAT_STYLE = { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold', stroke: '#141c13', strokeThickness: 3 };
 
 export type BuildTool = EditTool | TowerKind;
+
+export type CombatSpeed = 1 | 2 | 5 | 10;
 
 export interface BoardControls {
   readonly hover: number | null;
   readonly tool: BuildTool | null;
   readonly showRoute: boolean;
   readonly paused: boolean;
-  readonly speed: 1 | 2;
+  readonly speed: CombatSpeed;
 }
 
 export function mountMaze(
@@ -52,7 +62,9 @@ export function mountMaze(
     private stats = world.stats();
     private accumulator = 0;
     private elapsedTicks = 0;
-    private outcomes: { point: Point; escaped: boolean; expiresAt: number }[] = [];
+    private outcomes: (CombatOutcome & { expiresAt: number })[] = [];
+    private floats: { label: Phaser.GameObjects.Text; y: number; rise: number; createdAt: number; expiresAt: number }[] = [];
+    private flashes = new Map<number, number>();
     private shots: { shot: Shot; expiresAt: number }[] = [];
 
     create(): void {
@@ -96,6 +108,8 @@ export function mountMaze(
         this.elapsedTicks = 0;
         this.shots = [];
         this.outcomes = [];
+        this.clearFloats();
+        this.flashes.clear();
         this.combat.clear();
       }
       let stepped = false;
@@ -104,9 +118,7 @@ export function mountMaze(
         while (this.accumulator >= TICK_MS) {
           this.elapsedTicks++;
           const shots = world.step();
-          for (const outcome of world.combatOutcomes) {
-            this.outcomes.push({ ...outcome, expiresAt: this.elapsedTicks + 12 });
-          }
+          for (const outcome of world.combatOutcomes) this.addOutcome(outcome);
           for (const shot of shots) {
             this.shots.push({ shot, expiresAt: this.elapsedTicks + SHOT_TICKS });
           }
@@ -125,6 +137,7 @@ export function mountMaze(
       const hasEnemies = this.stats.active > 0;
       if (hasEnemies || this.actors.commandBuffer.length > 0) this.drawEnemies(this.accumulator / TICK_MS);
       if (this.shots.length > 0 || this.outcomes.length > 0 || this.combat.commandBuffer.length > 0) this.drawShots();
+      if (this.floats.length > 0) this.drawFloats();
 
       const moved = settings.hover !== this.lastControls?.hover || settings.tool !== this.lastControls?.tool;
       const movingEnemy = settings.hover !== null && hasEnemies && !settings.paused && time - this.lastPreviewAt >= 100;
@@ -136,6 +149,34 @@ export function mountMaze(
       this.lastRevision = world.revision;
       this.lastShowRoute = settings.showRoute;
       this.lastControls = settings;
+    }
+
+    private addOutcome(outcome: CombatOutcome): void {
+      const kill = outcome.kind === 'kill';
+      const ticks = kill ? KILL_TICKS : EXIT_TICKS;
+      this.outcomes.push({ ...outcome, expiresAt: this.elapsedTicks + ticks });
+      if (kill) this.flashes.set(outcome.enemy, this.elapsedTicks + FLASH_TICKS);
+      const x = outcome.point.x * TILE + HALF, y = outcome.point.y * TILE + HALF - (kill ? 14 : 18);
+      const label = this.add.text(x, y, `${kill ? '+' : '−'}${outcome.lives}`, { ...FLOAT_STYLE, color: kill ? '#b8f5e4' : '#ff7a68' })
+        .setOrigin(0.5).setDepth(2);
+      this.floats.push({ label, y, rise: kill ? 10 : 8, createdAt: this.elapsedTicks, expiresAt: this.elapsedTicks + ticks });
+    }
+
+    private drawFloats(): void {
+      this.floats = this.floats.filter((float) => {
+        if (float.expiresAt > this.elapsedTicks) return true;
+        float.label.destroy();
+        return false;
+      });
+      for (const float of this.floats) {
+        const t = (this.elapsedTicks - float.createdAt) / (float.expiresAt - float.createdAt);
+        float.label.setY(float.y - float.rise * t).setAlpha(1 - t * t);
+      }
+    }
+
+    private clearFloats(): void {
+      for (const float of this.floats) float.label.destroy();
+      this.floats = [];
     }
 
     private center(cell: number): Point {
@@ -217,6 +258,12 @@ export function mountMaze(
         g.fillStyle(0x171b16).fillRect(x - size - 1, y - 13, size * 2 + 2, 4);
         const hpWidth = Math.ceil(size * 2 * enemy.hp / MONSTERS[enemy.kind].hp);
         g.fillStyle(0xe0f898).fillRect(x - size, y - 12, hpWidth, 2);
+        // A respawned monster blinks white for a moment to show it starts over.
+        const flash = this.flashes.get(enemy.id);
+        if (flash !== undefined) {
+          if (flash <= this.elapsedTicks) this.flashes.delete(enemy.id);
+          else g.fillStyle(0xffffff, 0.6 * (flash - this.elapsedTicks) / FLASH_TICKS).fillRect(x - size, y - 8, size * 2, 13);
+        }
       }
     }
 
@@ -225,9 +272,12 @@ export function mountMaze(
       this.outcomes = this.outcomes.filter(effect => effect.expiresAt > this.elapsedTicks);
       for (const effect of this.outcomes) {
         const x = effect.point.x * TILE + HALF, y = effect.point.y * TILE + HALF;
-        g.lineStyle(3, effect.escaped ? 0xff6655 : 0xe0f898, (effect.expiresAt - this.elapsedTicks) / 12);
-        if (effect.escaped) g.strokeRect(x - 14, y - 14, 28, 28);
-        else { g.lineBetween(x - 6, y - 6, x + 6, y + 6); g.lineBetween(x + 6, y - 6, x - 6, y + 6); }
+        if (effect.kind === 'exit') {
+          g.lineStyle(3, 0xff6655, (effect.expiresAt - this.elapsedTicks) / EXIT_TICKS).strokeRect(x - 14, y - 14, 28, 28);
+        } else {
+          const t = 1 - (effect.expiresAt - this.elapsedTicks) / KILL_TICKS;
+          g.lineStyle(1.5, KILL_COLOR, 0.7 * (1 - t)).strokeCircle(x, y, 5 + 8 * t);
+        }
       }
       this.shots = this.shots.filter(({ expiresAt }) => expiresAt > this.elapsedTicks);
       for (const { shot, expiresAt } of this.shots) {
@@ -274,7 +324,7 @@ export function mountMaze(
       const stats = world.stats();
       if (stats.phase !== this.stats.phase || stats.damage !== this.stats.damage || stats.lives !== this.stats.lives || stats.gold !== this.stats.gold || stats.wave !== this.stats.wave ||
           stats.active !== this.stats.active || stats.waiting !== this.stats.waiting ||
-          stats.killed !== this.stats.killed || stats.finished !== this.stats.finished ||
+          stats.killed !== this.stats.killed || stats.finished !== this.stats.finished || stats.waveTally !== this.stats.waveTally ||
           stats.segmentsReached.some((value, i) => value !== this.stats.segmentsReached[i])) {
         this.stats = stats;
         onStats(stats);

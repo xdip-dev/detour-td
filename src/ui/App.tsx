@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import { DEFAULT_SEED, ECONOMY, GENERATOR_VERSION, MONSTERS, TOWERS, TOWER_REFUND, WAVES, waveSchedule } from '../game/config';
+import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, MONSTERS, monsterLives, TOWERS, TOWER_REFUND, WAVES, waveSchedule } from '../game/config';
 import type { MonsterKind, TowerKind } from '../game/config';
 import { generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
-import type { EditResult } from '../game/world';
+import type { EditResult, WaveTally } from '../game/world';
 import { Icon } from './Icon';
 import { MazeBoard } from './MazeBoard';
-import type { BuildTool } from '../rendering/mazeScene';
+import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
+
+const SPEEDS: readonly CombatSpeed[] = [1, 2, 5, 10];
 
 const SEED_LIMIT = 60;
 const DEFAULT_HINT = 'Placez vos murs et vos tours, puis lancez la première vague.';
@@ -18,8 +20,22 @@ const TOOL_TABS = [
   { id: 'skill', label: 'Skill' },
 ] as const;
 type ToolTab = typeof TOOL_TABS[number]['id'];
-const MONSTER_LABELS: Record<MonsterKind, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides' };
+const MONSTER_LABELS: Record<MonsterKind, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides', brute: 'Brutes', boss: 'Boss' };
 const format = new Intl.NumberFormat('fr-FR');
+const LIVES_RULE = `Chaque élimination rend les vies du monstre (${GAME.defaultMonsterLives} par défaut) et il réapparaît à pleine vie. Chaque monstre qui atteint la sortie coûte autant de vies.`;
+
+function signed(value: number): string {
+  return value > 0 ? `+${value}` : value < 0 ? `−${-value}` : '0';
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count > 1 ? 's' : ''}`;
+}
+
+function waveSummary(wave: number, tally: WaveTally): string {
+  const net = tally.livesGained - tally.livesLost;
+  return `Vague ${wave} : ${plural(tally.kills, 'élimination')}, ${plural(tally.exits, 'sortie')}, ${signed(net)} ${Math.abs(net) > 1 ? 'vies' : 'vie'}.`;
+}
 const EDIT_FEEDBACK: Record<Exclude<EditResult, 'ok'>, string> = {
   locked: 'Construction disponible entre les vagues.',
   bounds: 'Cette case est hors de la carte.',
@@ -94,7 +110,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const [rockToolSelected, setRockToolSelected] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
   const [paused, setPaused] = useState(false);
-  const [speed, setSpeed] = useState<1 | 2>(1);
+  const [speed, setSpeed] = useState<CombatSpeed>(1);
   const [stats, setStats] = useState(() => world.stats());
   const [status, setStatus] = useState({ text: hint, invalid: hint !== DEFAULT_HINT });
   const [baseDistance] = useState(world.navigation.distance);
@@ -104,6 +120,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const locked = stats.phase !== 'preparation';
   const ended = stats.phase === 'victory' || stats.phase === 'defeat';
   const nextWave = WAVES[stats.wave];
+  const waveNet = stats.waveTally.livesGained - stats.waveTally.livesLost;
   const tool = toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : null;
 
   function generate(event: FormEvent<HTMLFormElement>) {
@@ -214,9 +231,10 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <strong>{stats.phase === 'preparation' ? 'Préparation' : stats.phase === 'wave' ? paused ? 'Combat en pause' : 'Combat' : stats.phase === 'victory' ? 'Victoire' : 'Défaite'}</strong>
           <span>{stats.lives} vies</span><span>{stats.gold} or</span><span>{stats.phase === 'preparation' ? `Prochaine vague ${stats.wave + 1}` : `Vague ${stats.wave}`} / {WAVES.length}</span><span>{stats.damage} dégâts utiles</span>
         </div>
+        <p className="lives-rule">{LIVES_RULE}</p>
         {ended && <section className="result-panel" aria-label="Bilan final">
           <h2>{stats.phase === 'victory' ? 'Victoire !' : 'Défaite'}</h2>
-          <p>{stats.completed} / 5 vagues terminées · {stats.damage} dégâts utiles · {stats.killed} éliminations · {stats.finished} échappés · {stats.lives} vies restantes</p>
+          <p>{stats.completed} / {WAVES.length} vagues terminées · {stats.lives} vies restantes · {stats.livesGained} vies gagnées · {stats.livesLost} vies perdues ({signed(stats.livesGained - stats.livesLost)}) · {stats.killed} éliminations · {stats.damage} dégâts utiles</p>
           <button className="primary" onClick={restartWaves}>Rejouer la même seed</button>
         </section>}
         <MazeBoard speed={speed} locked={locked} world={world} tool={tool} showRoute={showRoute} paused={paused} onEdit={edit} onStats={setStats} />
@@ -231,7 +249,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
         </ul>
         <div className={`feedback${status.invalid ? ' invalid' : ''}`} role="status">
           <Icon name="hint" size={16} /><span>{status.text.startsWith('Vague ') && stats.phase !== 'wave'
-            ? ended ? 'Partie terminée. Consultez votre bilan ou rejouez la même seed.' : 'Vague terminée. Réorganisez votre défense avant de lancer la suivante.'
+            ? `${waveSummary(stats.wave, stats.waveTally)} ${ended ? 'Partie terminée. Consultez votre bilan ou rejouez la même seed.' : 'Réorganisez votre défense avant de lancer la suivante.'}`
             : status.text}</span>
         </div>
       </section>
@@ -325,8 +343,8 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
               <Icon name={paused ? 'play' : 'pause'} />
             </button>
           </div>
-          <div className="speed-controls" role="group" aria-label="Vitesse du combat">{([1, 2] as const).map(value => <button key={value} className="secondary" aria-pressed={speed === value} onClick={() => setSpeed(value)}>×{value}</button>)}</div>
-          <p className="wave-rewards">+{ECONOMY.killReward} or par élimination · +{ECONOMY.waveReward} or par vague terminée</p>
+          <div className="speed-controls" role="group" aria-label="Vitesse du combat">{SPEEDS.map(value => <button key={value} className="secondary" aria-pressed={speed === value} onClick={() => setSpeed(value)}>×{value}</button>)}</div>
+          <p className="wave-rewards">+{ECONOMY.waveReward} or par vague terminée · aucune prime d’or par élimination</p>
           <ol className="wave-list" aria-label="Programme des vagues">
             {WAVES.map((wave, index) => {
               const inProgress = waveInProgress && stats.wave === index + 1;
@@ -334,7 +352,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
                 <li className="wave-option" key={index} aria-current={inProgress ? 'step' : undefined}>
                   <span className="wave-description">
                     <strong>{index + 1}. {index < stats.completed ? '✓ ' : ''}{wave.groups.map(group => `${MONSTER_LABELS[group.monster]} × ${group.count}`).join(' + ')}</strong>
-                    {wave.groups.map(group => <small key={group.monster}>{MONSTER_LABELS[group.monster]} : {MONSTERS[group.monster].hp} PV · {MONSTERS[group.monster].cellsPerSecond} cases/s</small>)}
+                    {wave.groups.map(group => <small key={group.monster}>{MONSTER_LABELS[group.monster]} : {MONSTERS[group.monster].hp} PV · {MONSTERS[group.monster].cellsPerSecond} cases/s · {monsterLives(group.monster)} vie{monsterLives(group.monster) > 1 ? 's' : ''}</small>)}
                   </span>
                 </li>
               );
@@ -342,8 +360,8 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           </ol>
           <div className="run-stats">
             <div><strong>{stats.active + stats.waiting}</strong><span>Restants</span></div>
-            <div><strong>{stats.killed}</strong><span>Éliminés</span></div>
-            <div><strong>{stats.finished}</strong><span>À la sortie</span></div>
+            <div><strong>{stats.waveTally.kills}</strong><span>Éliminations</span></div>
+            <div><strong>{signed(waveNet)}</strong><span>Bilan vies</span></div>
           </div>
           <ol className="checkpoint-stats" aria-label="Nombre de monstres passés par chaque balise">
             {stats.segmentsReached.slice(0, -1).map((count, index) => (

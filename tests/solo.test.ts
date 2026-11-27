@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ECONOMY, GAME, MONSTERS, SIMULATION, TOWERS, WAVES, waveSchedule } from '../src/game/config';
+import { ECONOMY, GAME, MONSTERS, monsterLives, SIMULATION, TOWERS, WAVES, waveSchedule } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import type { MazeMap } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
@@ -21,7 +21,7 @@ type Internals = {
   towers: Map<number, { kind: keyof typeof TOWERS; readyAt: number }>;
 };
 function state(world: MazeWorld) { return world as unknown as Internals; }
-function enemy(id: number, x: number, hp = 35) {
+function enemy(id: number, x: number, hp: number = MONSTERS.heavy.hp) {
   return { id, kind: 'heavy' as const, hp, cell: x, progress: 0, nextCheckpoint: 0, previous: { x, y: 0 }, slowedUntil: 0 };
 }
 function combat(kind: keyof typeof TOWERS) {
@@ -60,12 +60,13 @@ describe('solo lifecycle', () => {
     world.dispatch({ type: 'place', cell: 16 });
     world.dispatch({ type: 'start-wave' });
     finish(world);
-    expect(world.stats()).toMatchObject({ phase: 'preparation', lives: 2, completed: 1, finished: 8, gold: 59 });
+    expect(world.stats()).toMatchObject({ phase: 'preparation', lives: 12, completed: 1, finished: 8, gold: 74,
+      waveTally: { kills: 0, exits: 8, livesGained: 0, livesLost: 8 } });
     const before = world.stats(); steps(world, 100);
     expect(world.stats()).toEqual(before);
     expect(world.dispatch({ type: 'remove', cell: 16 })).toBe('ok');
     world.dispatch({ type: 'start-wave' }); finish(world);
-    expect(world.stats()).toMatchObject({ phase: 'defeat', lives: 0, completed: 1, finished: 10, gold: 60 });
+    expect(world.stats()).toMatchObject({ phase: 'defeat', lives: 0, completed: 1, finished: 20, gold: 75, livesLost: 20 });
     const final = world.stats(); steps(world, 100);
     expect(world.dispatch({ type: 'start-wave' })).toBe(false);
     expect(world.dispatch({ type: 'place', cell: 16 })).toBe('locked');
@@ -90,17 +91,17 @@ describe('solo lifecycle', () => {
     expect(world.enemyViews()[0]).toMatchObject({ id: 0, hp: MONSTERS.standard.hp, slowed: false });
   });
 
-  it('wins only after all five complete, with defeat taking priority on the last escape', () => {
+  it('wins only after every wave completes, with defeat taking priority on the last escape', () => {
     for (const survives of [true, false]) {
       const world = new MazeWorld(map(8));
-      const total = WAVES.reduce((sum, wave) => sum + waveSchedule(wave).length, 0);
+      const total = WAVES.reduce((sum, wave) => sum + waveSchedule(wave).reduce((s, spawn) => s + monsterLives(spawn.monster), 0), 0);
       state(world).lives = total + (survives ? 1 : 0);
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < WAVES.length; i++) {
         expect(world.dispatch({ type: 'start-wave' })).toBe(true);
         finish(world);
       }
-      expect(world.stats()).toMatchObject({ phase: survives ? 'victory' : 'defeat', completed: survives ? 5 : 4,
-        gold: ECONOMY.startingGold + ECONOMY.waveReward * (survives ? 5 : 4) });
+      expect(world.stats()).toMatchObject({ phase: survives ? 'victory' : 'defeat', completed: WAVES.length - (survives ? 0 : 1),
+        gold: ECONOMY.startingGold + ECONOMY.waveReward * (WAVES.length - (survives ? 0 : 1)) });
       const result = world.stats(); steps(world, 300);
       expect(world.stats()).toEqual(result);
       expect(world.dispatch({ type: 'start-wave' })).toBe(false);
@@ -111,15 +112,35 @@ describe('solo lifecycle', () => {
 });
 
 describe('useful damage and tower roles', () => {
-  it('caps overkill across multiple towers and pays each kill once', () => {
+  it('caps overkill across multiple towers and counts each kill once, for one life and no gold', () => {
     const world = combat('long');
     state(world).towers.set(82, { kind: 'long', readyAt: 0 });
     state(world).enemies = [enemy(100, 1, 0.5)];
     const before = world.stats();
     expect(world.step()).toHaveLength(1);
     expect(world.stats().damage - before.damage).toBe(0.5);
-    expect(world.stats().gold - before.gold).toBe(1);
+    expect(world.stats().gold - before.gold).toBe(0);
     expect(world.stats().killed - before.killed).toBe(1);
+    expect(world.stats().lives - before.lives).toBe(monsterLives('heavy'));
+    expect(world.stats().livesGained - before.livesGained).toBe(1);
+    expect(world.stats().waveTally.kills - before.waveTally.kills).toBe(1);
+    // The overkill is not carried over to the new life.
+    expect(world.enemyViews()).toMatchObject([{ id: 100, hp: MONSTERS.heavy.hp }]);
+  });
+
+  it('returns each monster kind its own lives on a kill, one by default', () => {
+    expect(['standard', 'fast', 'heavy', 'brute', 'boss'].map(k => monsterLives(k as keyof typeof MONSTERS))).toEqual([1, 1, 1, 3, 10]);
+    for (const kind of ['brute', 'boss'] as const) {
+      const world = combat('long');
+      state(world).towers.set(82, { kind: 'long', readyAt: 0 });
+      state(world).enemies = [{ ...enemy(100, 1, 0.5), kind } as never];
+      const before = world.stats();
+      world.step();
+      expect(world.stats().lives - before.lives).toBe(monsterLives(kind));
+      expect(world.stats().waveTally.livesGained - before.waveTally.livesGained).toBe(monsterLives(kind));
+      expect(world.combatOutcomes).toMatchObject([{ kind: 'kill', enemy: 100, lives: monsterLives(kind) }]);
+      expect(world.enemyViews()).toMatchObject([{ id: 100, hp: MONSTERS[kind].hp }]);
+    }
   });
 
   it('fires one blast centered on the tower and hits only enemies in range, once each', () => {
@@ -135,6 +156,7 @@ describe('useful damage and tower roles', () => {
     expect(world.stats().damage - before.damage).toBe(damage / 2 + damage);
     expect(world.stats().killed - before.killed).toBe(1);
     expect(world.enemyViews()).toMatchObject([
+      { id: 100, hp: MONSTERS.heavy.hp },
       { id: 101, hp: MONSTERS.heavy.hp - damage },
       { id: 102, hp: MONSTERS.heavy.hp },
     ]);
@@ -150,10 +172,47 @@ describe('useful damage and tower roles', () => {
         enemy(101, 1, 0.5),
       ];
       const before = world.stats(); world.step();
-      expect(world.combatOutcomes.map(e => e.escaped)).toEqual(lives === 1 ? [true] : [true, false]);
+      expect(world.combatOutcomes.map(e => e.kind)).toEqual(lives === 1 ? ['exit'] : ['exit', 'kill']);
       expect(world.stats().damage - before.damage).toBe(lives === 1 ? 0 : 0.5);
-      expect(world.stats().gold - before.gold).toBe(lives === 1 ? 0 : 1);
+      // The exit is applied first: a kill in the same tick cannot save a run at zero lives.
+      expect(world.stats()).toMatchObject(lives === 1
+        ? { phase: 'defeat', lives: 0, killed: before.killed, livesGained: before.livesGained }
+        : { phase: 'wave', lives: 2, killed: before.killed + 1 });
+      expect(world.stats().gold).toBe(before.gold);
     }
+  });
+
+  it('respawns a killed monster in place, at full health and unslowed, on the same course', () => {
+    const world = combat('long');
+    const target = { ...enemy(100, 1, 1), nextCell: 2, progress: 0.4, nextCheckpoint: 0, slowedUntil: 1000 };
+    state(world).enemies = [target];
+    world.step();
+    const [respawned] = state(world).enemies;
+    expect(respawned).toBe(target);
+    expect(respawned).toMatchObject({ id: 100, hp: MONSTERS.heavy.hp, cell: 1, nextCell: 2, nextCheckpoint: 0, slowedUntil: 0 });
+    expect(world.enemyViews()[0].slowed).toBe(false);
+    const { x, y } = world.enemyViews(1)[0];
+    expect(world.combatOutcomes).toEqual([{ kind: 'kill', point: { x, y }, enemy: 100, lives: 1 }]);
+    // It moves at base speed again.
+    state(world).towers.clear(); world.step();
+    expect(world.enemyViews()[0].x - x).toBeCloseTo(MONSTERS.heavy.cellsPerSecond / SIMULATION.tickRate);
+  });
+
+  it('keeps a respawned monster out of reach for the rest of the tick, then targetable again', () => {
+    const world = combat('long');
+    state(world).towers.set(82, { kind: 'long', readyAt: 0 });
+    state(world).towers.set(83, { kind: 'short', readyAt: 0 });
+    state(world).enemies = [enemy(100, 2, 1)];
+    const before = world.stats();
+    expect(world.step().map(shot => shot.cell)).toEqual([81]);
+    expect(world.stats().damage - before.damage).toBe(1);
+    expect(world.stats().killed - before.killed).toBe(1);
+    expect(world.enemyViews()[0].hp).toBe(MONSTERS.heavy.hp);
+    // Only the first tower fired; the others hit it on the next tick.
+    expect(state(world).towers.get(82)!.readyAt).toBe(0);
+    expect(state(world).towers.get(83)!.readyAt).toBe(0);
+    world.step();
+    expect(world.enemyViews()[0].hp).toBe(MONSTERS.heavy.hp - TOWERS.long.damage - TOWERS.short.damage);
   });
 
   it('multishot chooses two distinct targets', () => {
@@ -162,7 +221,8 @@ describe('useful damage and tower roles', () => {
     const shots = world.step();
     expect(shots).toHaveLength(2);
     expect(shots[0].target).not.toEqual(shots[1].target);
-    expect(world.enemyViews().map(e => e.hp)).toEqual([32, 32, 35]);
+    const hp = MONSTERS.heavy.hp;
+    expect(world.enemyViews().map(e => e.hp)).toEqual([hp - 3, hp - 3, hp]);
   });
 
   it('refreshes a nonstacking slow, expires exactly, and does not alter spawns', () => {
@@ -189,7 +249,7 @@ describe('useful damage and tower roles', () => {
     expect(world.stats().waiting).toBe(WAVES[0].groups[0].count - 2);
   });
 
-  it('keeps damage to escaped enemies in the final score', () => {
+  it('keeps damage to exited enemies in the final score', () => {
     const world = combat('long');
     state(world).enemies = [enemy(100, 1)];
     world.step(); const damage = world.stats().damage;
@@ -199,14 +259,66 @@ describe('useful damage and tower roles', () => {
   });
 });
 
+describe('lives from kills and exits', () => {
+  it('costs one life per exit, removes the monster, and ends the wave once all have exited', () => {
+    const world = new MazeWorld(map(8));
+    world.dispatch({ type: 'start-wave' });
+    let exits = 0;
+    while (world.stats().phase === 'wave') {
+      world.step();
+      const out = world.combatOutcomes.filter(o => o.kind === 'exit').length;
+      exits += out;
+      if (out > 0) expect(world.stats().lives).toBe(GAME.startingLives - exits * monsterLives('standard'));
+    }
+    expect(exits).toBe(8);
+    expect(world.stats()).toMatchObject({ phase: 'preparation', active: 0, waiting: 0, finished: 8 });
+  });
+
+  it('balances each wave as kills minus monsters, with the wave reward once and none on defeat', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 81, tower: 'long' });
+    world.dispatch({ type: 'place', cell: 85, tower: 'dual' });
+    const gold = world.stats().gold;
+    world.dispatch({ type: 'start-wave' }); finish(world);
+    const { waveTally, lives, livesGained, livesLost } = world.stats();
+    expect(waveTally.kills).toBeGreaterThan(0);
+    expect(waveTally.exits).toBe(waveSchedule(WAVES[0]).length);
+    expect(lives - GAME.startingLives).toBe(waveTally.kills - waveSchedule(WAVES[0]).length);
+    expect(livesGained - livesLost).toBe(lives - GAME.startingLives);
+    expect(world.stats().gold).toBe(gold + ECONOMY.waveReward);
+    steps(world, 50);
+    expect(world.stats().gold).toBe(gold + ECONOMY.waveReward);
+
+    state(world).lives = 1;
+    world.dispatch({ type: 'remove', cell: 81 }); world.dispatch({ type: 'remove', cell: 85 });
+    const before = world.stats().gold;
+    world.dispatch({ type: 'start-wave' }); finish(world);
+    expect(world.stats()).toMatchObject({ phase: 'defeat', lives: 0, gold: before, completed: 1 });
+  });
+
+  it('restarts at starting lives with every counter cleared', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 81, tower: 'long' });
+    world.dispatch({ type: 'place', cell: 85, tower: 'dual' });
+    world.dispatch({ type: 'start-wave' }); finish(world);
+    expect(world.stats().livesGained).toBeGreaterThan(0);
+    world.dispatch({ type: 'restart-waves' });
+    expect(world.stats()).toMatchObject({ lives: GAME.startingLives, killed: 0, finished: 0, livesGained: 0, livesLost: 0,
+      waveTally: { kills: 0, exits: 0, livesGained: 0, livesLost: 0 } });
+  });
+});
+
 describe('schedule and determinism', () => {
-  it('has exactly five waves and an explicitly interleaved finale', () => {
-    expect(WAVES).toHaveLength(5);
-    expect(WAVES.map(w => waveSchedule(w).length)).toEqual([8, 12, 10, 24, 36]);
+  it('has exactly seven waves and an explicitly interleaved finale', () => {
+    expect(WAVES).toHaveLength(7);
+    expect(WAVES.map(w => waveSchedule(w).length)).toEqual([8, 12, 10, 24, 36, 3, 1]);
     expect(waveSchedule(WAVES[4]).slice(0, 6)).toEqual([
       { monster: 'standard', tick: 0 }, { monster: 'fast', tick: 12 }, { monster: 'heavy', tick: 24 },
       { monster: 'standard', tick: 36 }, { monster: 'fast', tick: 48 }, { monster: 'heavy', tick: 60 },
     ]);
+    expect(MONSTERS.brute).toEqual({ hp: MONSTERS.heavy.hp * 2, cellsPerSecond: MONSTERS.standard.cellsPerSecond, lives: 3 });
+    expect(MONSTERS.boss).toEqual({ hp: MONSTERS.heavy.hp * 10, cellsPerSecond: MONSTERS.heavy.cellsPerSecond, lives: 10 });
+    expect(WAVES.slice(5).map(w => waveSchedule(w).map(s => s.monster))).toEqual([['brute', 'brute', 'brute'], ['boss']]);
     const world = new MazeWorld(map(8)); state(world).lives = 200;
     for (const wave of WAVES) {
       world.dispatch({ type: 'start-wave' });
@@ -218,7 +330,7 @@ describe('schedule and determinism', () => {
     }
   });
 
-  it('same seed and commands yield the same result with single or paired steps and pauses', () => {
+  it('same seed and commands yield the same result at every combat speed and with pauses', () => {
     const run = (speed: number) => {
       const world = new MazeWorld(generateMap('LIME-019'));
       for (const kind of ['long', 'dual', 'freeze', 'short'] as const) {
@@ -237,6 +349,7 @@ describe('schedule and determinism', () => {
       }
       return world.stats();
     };
-    expect(run(2)).toEqual(run(1));
+    const reference = run(1);
+    for (const speed of [2, 5, 10]) expect(run(speed)).toEqual(reference);
   });
 });

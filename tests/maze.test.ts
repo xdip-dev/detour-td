@@ -10,7 +10,6 @@ vi.mock('../src/game/config', async (importOriginal) => {
   const economy = {
     startingGold: 20,
     waveReward: 10,
-    killReward: 1,
     towerCost: 10,
     towerRefundRate: 0.75,
     wallCost: 1,

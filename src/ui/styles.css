@@ -200,6 +200,8 @@ form label { display: block; color: #c0cbb8; font-size: .77rem; font-weight: 700
 .monster-heavy { --unit-color: #d0b2fb; }
 .monster-standard { --unit-color: #f3bd78; }
 .monster-fast { --unit-color: #a4e7a1; }
+.monster-brute { --unit-color: #ff8f8f; }
+.monster-boss { --unit-color: #ff5f7a; }
 .restart-waves { margin-left: auto; min-height: 32px; }
 .simulation-actions { display: grid; grid-template-columns: 1fr 40px; gap: 6px; }
 .wave-rewards { margin-top: 8px; color: #f3d385; font-size: .72rem; }
@@ -240,6 +242,7 @@ form label { display: block; color: #c0cbb8; font-size: .77rem; font-weight: 700
 }
 
 .session-hud { display: flex; flex-wrap: wrap; gap: 12px; padding: 14px 20px; border-top: 1px solid #3a4533; color: #e0f898; }
+.lives-rule { margin: 0; padding: 0 20px 12px; color: #a9b79a; font-size: .74rem; line-height: 1.5; }
 .result-panel { padding: 20px; background: #263221; border-block: 1px solid #8ca560; }
 .result-panel p { line-height: 1.7; }
 .speed-controls { display: flex; gap: 8px; margin-top: 12px; }

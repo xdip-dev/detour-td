@@ -3,14 +3,15 @@ export const GENERATOR_VERSION = 2;
 export const DEFAULT_SEED = 'LIME-019';
 export const MAP_CHECKPOINTS = { minCount: 3, maxCount: 6, minDistance: 3 } as const;
 
-export const GAME = { startingLives: 10, escapeDamage: 1 } as const;
+// A kill returns the monster's lives and it respawns in place; an exit costs the same lives.
+// Monsters without an explicit `lives` value are worth `defaultMonsterLives`.
+export const GAME = { startingLives: 20, defaultMonsterLives: 1 } as const;
 
 export const SIMULATION = { tickRate: 30 } as const;
 
 export const ECONOMY = {
   startingGold: 50,
-  waveReward: 10,
-  killReward: 1,
+  waveReward: 25,
   towerCost: 10,
   towerRefundRate: 0.75,
   wallCost: 1,
@@ -28,18 +29,29 @@ export const TOWERS = {
   short: { damage: 3, range: 1.5, shotsPerSecond: 1.5 },
   freeze: { damage: 1, range: 3, targets: 1, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
   dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
-  long: { damage: 1, range: 8, targets: 1, shotsPerSecond: 3 },
+  long: { damage: 1, range: 5, targets: 1, shotsPerSecond: 3 },
 } as const;
 
 export type TowerKind = keyof typeof TOWERS;
 
+interface MonsterStats { readonly hp: number; readonly cellsPerSecond: number; readonly lives?: number }
+
 export const MONSTERS = {
-  heavy: { hp: 35, cellsPerSecond: 1.2 },
-  standard: { hp: 12, cellsPerSecond: 2 },
-  fast: { hp: 8, cellsPerSecond: 3.5 },
-} as const;
+  heavy: { hp: 50, cellsPerSecond: 1.2 },
+  standard: { hp: 18, cellsPerSecond: 2 },
+  fast: { hp: 12, cellsPerSecond: 3.5 },
+  // Brute: double the heavy's HP at standard speed. Boss: ten times the heavy's HP at heavy speed.
+  brute: { hp: 100, cellsPerSecond: 2, lives: 3 },
+  boss: { hp: 500, cellsPerSecond: 1.2, lives: 10 },
+} as const satisfies Record<string, MonsterStats>;
 
 export type MonsterKind = keyof typeof MONSTERS;
+
+/** Lives returned by killing this monster, and lost when it exits. */
+export function monsterLives(kind: MonsterKind): number {
+  const stats: MonsterStats = MONSTERS[kind];
+  return stats.lives ?? GAME.defaultMonsterLives;
+}
 
 export interface WaveGroup {
   readonly monster: MonsterKind;
@@ -66,4 +78,6 @@ export const WAVES: readonly Wave[] = [
     { monster: 'fast', count: 12, startTick: 12, intervalTicks: 36 },
     { monster: 'heavy', count: 12, startTick: 24, intervalTicks: 36 },
   ] },
+  { groups: [{ monster: 'brute', count: 3, startTick: 0, intervalTicks: 60 }] },
+  { groups: [{ monster: 'boss', count: 1, startTick: 0, intervalTicks: 0 }] },
 ];

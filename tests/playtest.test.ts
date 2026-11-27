@@ -3,7 +3,7 @@ import { generateMap } from '../src/game/generation';
 import { MazeWorld } from '../src/game/world';
 import type { TowerKind } from '../src/game/config';
 
-it('plays five waves with a mixed defense on the default seed', () => {
+it('plays all seven waves with a mixed defense on the default seed', () => {
   const world = new MazeWorld(generateMap('LIME-019'));
   // A reproducible legal command sequence, also played through in the browser.
   const builds: readonly (readonly [number, TowerKind])[][] = [
@@ -12,6 +12,8 @@ it('plays five waves with a mixed defense on the default seed', () => {
     [[251, 'long'], [230, 'dual']],
     [[206, 'long'], [231, 'dual']],
     [[227, 'long'], [232, 'dual']],
+    [],
+    [],
   ];
   for (const preparation of builds) {
     for (const [cell, tower] of preparation) {
@@ -21,5 +23,9 @@ it('plays five waves with a mixed defense on the default seed', () => {
     for (let i = 0; i < 30000 && world.stats().phase === 'wave'; i++) world.step();
     expect(world.stats().phase).not.toBe('wave');
   }
-  expect(world.stats()).toMatchObject({ phase: 'victory', completed: 5, lives: 10, killed: 90, damage: 1490 });
+  // Kills return the monster's lives and every monster eventually exits: 20 + 205 − 109 = 116.
+  expect(world.stats()).toMatchObject({
+    phase: 'victory', completed: 7, lives: 116, killed: 184, finished: 94,
+    livesGained: 205, livesLost: 109, damage: 6733, gold: 105,
+  });
 });

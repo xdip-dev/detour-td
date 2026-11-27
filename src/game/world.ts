@@ -1,4 +1,4 @@
-import { ECONOMY, GAME, waveSchedule, MONSTERS, SIMULATION, TOWERS, TOWER_REFUND, WAVES } from './config';
+import { ECONOMY, GAME, monsterLives, waveSchedule, MONSTERS, SIMULATION, TOWERS, TOWER_REFUND, WAVES } from './config';
 import type { MonsterKind, Spawn, TowerKind } from './config';
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
@@ -43,9 +43,21 @@ export interface Shot {
   readonly target: Point;
 }
 
+/** A kill (the monster respawns in place, +lives) or an exit (the monster leaves, −lives). */
 export interface CombatOutcome {
+  readonly kind: 'kill' | 'exit';
   readonly point: Point;
-  readonly escaped: boolean;
+  readonly enemy: number;
+  /** Lives gained (kill) or lost (exit); an exit can cost less than the monster's value at low lives. */
+  readonly lives: number;
+}
+
+/** Counters for the wave in progress, or for the last wave played. */
+export interface WaveTally {
+  readonly kills: number;
+  readonly exits: number;
+  readonly livesGained: number;
+  readonly livesLost: number;
 }
 
 export interface RunStats {
@@ -59,8 +71,13 @@ export interface RunStats {
   readonly waiting: number;
   readonly finished: number;
   readonly killed: number;
+  readonly livesGained: number;
+  readonly livesLost: number;
+  readonly waveTally: WaveTally;
   readonly segmentsReached: readonly number[];
 }
+
+const EMPTY_TALLY: WaveTally = { kills: 0, exits: 0, livesGained: 0, livesLost: 0 };
 
 export class MazeWorld {
   private outcomes: CombatOutcome[] = [];
@@ -87,6 +104,9 @@ export class MazeWorld {
   private nextId = 0;
   private finished = 0;
   private killed = 0;
+  private livesGained = 0;
+  private livesLost = 0;
+  private tally: WaveTally = EMPTY_TALLY;
   private readonly reached: number[];
 
   constructor(map: MazeMap) {
@@ -119,6 +139,9 @@ export class MazeWorld {
       waiting: this.pending,
       finished: this.finished,
       killed: this.killed,
+      livesGained: this.livesGained,
+      livesLost: this.livesLost,
+      waveTally: this.tally,
       segmentsReached: [...this.reached],
     };
   }
@@ -138,6 +161,7 @@ export class MazeWorld {
       this.schedule = waveSchedule(wave);
       this.wave++;
       this.phase = 'wave';
+      this.tally = EMPTY_TALLY;
       this.pending = this.schedule.length;
       this.waveStartedAt = this.tick + 1;
       this.nextSpawnAt = this.waveStartedAt + this.schedule[0].tick;
@@ -222,6 +246,9 @@ export class MazeWorld {
     this.nextId = 0;
     this.finished = 0;
     this.killed = 0;
+    this.livesGained = 0;
+    this.livesLost = 0;
+    this.tally = EMPTY_TALLY;
     this.reached.fill(0);
   }
 
@@ -247,7 +274,8 @@ export class MazeWorld {
     if (this.towers.size === 0 || this.enemies.length === 0) return shots;
 
     const targets = this.enemies.map((enemy) => ({ enemy, position: this.position(enemy) }));
-    const previousKills = this.killed;
+    // A monster killed this tick respawns at once but cannot be hit again until the next tick.
+    const downed = new Set<Enemy>();
     for (const [cell, tower] of this.towers) {
       if (this.tick < tower.readyAt) continue;
       const stats = TOWERS[tower.kind];
@@ -256,15 +284,15 @@ export class MazeWorld {
       const limit = 'targets' in stats ? stats.targets : undefined;
       const center = cellPoint(this.map, cell);
       let hits = 0;
-      // Enemies stay in spawn order. Later towers can only target survivors.
+      // Enemies stay in spawn order. Later towers skip monsters killed earlier in the tick.
       for (const { enemy, position } of targets) {
-        if (enemy.hp <= 0 || (position.x - center.x) ** 2 + (position.y - center.y) ** 2 > range ** 2) continue;
+        if (downed.has(enemy) || (position.x - center.x) ** 2 + (position.y - center.y) ** 2 > range ** 2) continue;
         const useful = Math.min(damage, enemy.hp);
         enemy.hp -= useful;
         this.damage += useful;
         if (enemy.hp === 0) {
-          this.killed++;
-          this.outcomes.push({ point: position, escaped: false });
+          downed.add(enemy);
+          this.respawn(enemy, position);
         } else if (tower.kind === 'freeze') {
           enemy.slowedUntil = this.tick + Math.ceil(TOWERS.freeze.slowSeconds * SIMULATION.tickRate);
         }
@@ -276,11 +304,19 @@ export class MazeWorld {
         tower.readyAt = this.tick + Math.ceil(SIMULATION.tickRate / shotsPerSecond);
       }
     }
-    if (this.killed !== previousKills) {
-      this.gold += (this.killed - previousKills) * ECONOMY.killReward;
-      this.enemies = this.enemies.filter((enemy) => enemy.hp > 0);
-    }
     return shots;
+  }
+
+  /** Overkill is lost: the monster comes back at full health, unslowed, on the same cell and course. */
+  private respawn(enemy: Enemy, position: Point): void {
+    enemy.hp = MONSTERS[enemy.kind].hp;
+    enemy.slowedUntil = 0;
+    this.killed++;
+    const gained = monsterLives(enemy.kind);
+    this.lives += gained;
+    this.livesGained += gained;
+    this.tally = { ...this.tally, kills: this.tally.kills + 1, livesGained: this.tally.livesGained + gained };
+    this.outcomes.push({ kind: 'kill', point: position, enemy: enemy.id, lives: gained });
   }
 
   private propose(tool: EditTool, cell: number, tower?: TowerKind):
@@ -348,9 +384,12 @@ export class MazeWorld {
         this.reached[enemy.nextCheckpoint]++;
         enemy.nextCheckpoint++;
         if (enemy.nextCheckpoint === this.nav.fields.length) {
-          this.outcomes.push({ point: cellPoint(this.map, this.map.exit), escaped: true });
           this.finished++;
-          this.lives = Math.max(0, this.lives - GAME.escapeDamage);
+          const lost = Math.min(this.lives, monsterLives(enemy.kind));
+          this.outcomes.push({ kind: 'exit', point: cellPoint(this.map, this.map.exit), enemy: enemy.id, lives: lost });
+          this.lives -= lost;
+          this.livesLost += lost;
+          this.tally = { ...this.tally, exits: this.tally.exits + 1, livesLost: this.tally.livesLost + lost };
           return false;
         }
       }

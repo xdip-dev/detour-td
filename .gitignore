@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+/docs
 *.tsbuildinfo
 *.local
 .env
