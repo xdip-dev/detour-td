@@ -18,8 +18,9 @@ function finish(world: MazeWorld) {
 type Internals = {
   tick: number; lives: number; pending: number;
   enemies: { id: number; kind: 'heavy'; hp: number; cell: number; nextCell?: number; progress: number; nextCheckpoint: number; previous: { x: number; y: number }; slowedUntil: number }[];
-  towers: Map<number, { kind: keyof typeof TOWERS; readyAt: number }>;
+  towers: Map<number, { kind: keyof typeof TOWERS; readyAt: number; levels: { damage: number; speed: number } }>;
 };
+const NO_LEVELS = { damage: 0, speed: 0 };
 function state(world: MazeWorld) { return world as unknown as Internals; }
 function enemy(id: number, x: number, hp: number = MONSTERS.heavy.hp) {
   return { id, kind: 'heavy' as const, hp, cell: x, progress: 0, nextCheckpoint: 0, previous: { x, y: 0 }, slowedUntil: 0 };
@@ -114,7 +115,7 @@ describe('solo lifecycle', () => {
 describe('useful damage and tower roles', () => {
   it('caps overkill across multiple towers and counts each kill once, for one life and no gold', () => {
     const world = combat('long');
-    state(world).towers.set(82, { kind: 'long', readyAt: 0 });
+    state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS });
     state(world).enemies = [enemy(100, 1, 0.5)];
     const before = world.stats();
     expect(world.step()).toHaveLength(1);
@@ -132,7 +133,7 @@ describe('useful damage and tower roles', () => {
     expect(['standard', 'fast', 'heavy', 'brute', 'boss'].map(k => monsterLives(k as keyof typeof MONSTERS))).toEqual([1, 1, 1, 3, 10]);
     for (const kind of ['brute', 'boss'] as const) {
       const world = combat('long');
-      state(world).towers.set(82, { kind: 'long', readyAt: 0 });
+      state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS });
       state(world).enemies = [{ ...enemy(100, 1, 0.5), kind } as never];
       const before = world.stats();
       world.step();
@@ -200,8 +201,8 @@ describe('useful damage and tower roles', () => {
 
   it('keeps a respawned monster out of reach for the rest of the tick, then targetable again', () => {
     const world = combat('long');
-    state(world).towers.set(82, { kind: 'long', readyAt: 0 });
-    state(world).towers.set(83, { kind: 'short', readyAt: 0 });
+    state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS });
+    state(world).towers.set(83, { kind: 'short', readyAt: 0, levels: NO_LEVELS });
     state(world).enemies = [enemy(100, 2, 1)];
     const before = world.stats();
     expect(world.step().map(shot => shot.cell)).toEqual([81]);

@@ -26,12 +26,14 @@ const EXIT_TICKS = 18;
 const FLASH_TICKS = 6;
 const FLOAT_STYLE = { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold', stroke: '#141c13', strokeThickness: 3 };
 
-export type BuildTool = EditTool | TowerKind;
+/** `select` inspects a structure; `move` picks the destination of the selected one. */
+export type BuildTool = EditTool | TowerKind | 'select' | 'move';
 
 export type CombatSpeed = 1 | 2 | 5 | 10;
 
 export interface BoardControls {
   readonly hover: number | null;
+  readonly selected: number | null;
   readonly tool: BuildTool | null;
   readonly showRoute: boolean;
   readonly paused: boolean;
@@ -139,7 +141,7 @@ export function mountMaze(
       if (this.shots.length > 0 || this.outcomes.length > 0 || this.combat.commandBuffer.length > 0) this.drawShots();
       if (this.floats.length > 0) this.drawFloats();
 
-      const moved = settings.hover !== this.lastControls?.hover || settings.tool !== this.lastControls?.tool;
+      const moved = settings.hover !== this.lastControls?.hover || settings.tool !== this.lastControls?.tool || settings.selected !== this.lastControls?.selected;
       const movingEnemy = settings.hover !== null && hasEnemies && !settings.paused && time - this.lastPreviewAt >= 100;
       if (rebuilt || restarted || goldChanged || moved || movingEnemy || (!hasEnemies && this.lastPreviewAt !== -Infinity)) {
         this.drawHover(settings);
@@ -199,9 +201,11 @@ export function mountMaze(
             g.fillStyle(0x252c23).fillRect(px + 1, py + 1, TILE - 1, TILE - 1);
             drawRock(g, px + noise % 5, py + noise % 4, noise % 2 === 0);
           } else if (world.obstacles.has(cell)) {
-            const tower = world.towerAt(cell);
-            if (tower) drawTower(g, px + HALF, py + HALF, tower);
-            else drawWall(g, px, py);
+            const structure = world.structureAt(cell);
+            if (structure?.type === 'tower') {
+              drawTower(g, px + HALF, py + HALF, structure.kind);
+              drawLevels(g, px, py, structure.levels.damage, structure.levels.speed);
+            } else drawWall(g, px, py);
           } else if (noise < 10) {
             g.fillStyle(0x46543b, 0.74).fillRect(px + noise + 3, py + 7 + noise, 2, 3);
             g.fillRect(px + noise + 6, py + 9 + noise, 2, 2);
@@ -300,24 +304,59 @@ export function mountMaze(
 
     private drawHover(settings: BoardControls): void {
       const g = this.outline.clear();
-      const tool = settings.tool ?? 'remove';
+      const tool = settings.tool ?? 'select';
+      const selected = settings.selected !== null && world.structureAt(settings.selected) ? settings.selected : null;
+      if (selected !== null) this.drawSelection(selected, tool === 'move' ? 0.35 : 1);
       if (settings.hover === null) return;
       const { x, y } = this.center(settings.hover);
+
+      if (tool === 'select' || (tool === 'move' && selected === null)) {
+        // Inspection only: highlight what a click would select.
+        const structure = world.structureAt(settings.hover);
+        if (!structure || settings.hover === selected) return;
+        if (structure.type === 'tower') this.drawRange(x, y, structure.kind, TOWER_COLORS[structure.kind], 0.5);
+        g.lineStyle(2, 0xf4f1e6, 0.75).strokeRect(x - 14, y - 14, 28, 28);
+        return;
+      }
+      if (tool === 'move') {
+        const valid = world.previewMove(selected!, settings.hover) === 'ok';
+        const moving = world.towerAt(selected!);
+        const color = valid ? moving ? TOWER_COLORS[moving] : 0xe0f898 : 0xff977e;
+        if (moving) this.drawRange(x, y, moving, color, 0.72);
+        g.fillStyle(color, 0.16).fillRect(x - 14, y - 14, 28, 28);
+        g.lineStyle(2, color, 1).strokeRect(x - 14, y - 14, 28, 28);
+        return;
+      }
+
       const mode = tool === 'remove' || tool === 'break-rock' ? tool : 'place';
       const selectedTower = tool === 'place' || tool === 'remove' || tool === 'break-rock' ? undefined : tool;
       const valid = world.preview(mode, settings.hover, selectedTower) === 'ok';
       const existingTower = mode === 'break-rock' ? undefined : world.towerAt(settings.hover);
       const tower = existingTower ?? selectedTower;
-      if (tower) {
-        const radius = TOWERS[tower].range * TILE;
-        const rangeColor = existingTower || valid ? TOWER_COLORS[tower] : 0xff977e;
-        g.fillStyle(rangeColor, 0.07).fillCircle(x, y, radius);
-        g.lineStyle(2, rangeColor, 0.72).strokeCircle(x, y, radius);
-      }
+      if (tower) this.drawRange(x, y, tower, existingTower || valid ? TOWER_COLORS[tower] : 0xff977e, 0.72);
       const color = !valid && !existingTower ? 0xff977e
         : mode !== 'place' ? 0xffc287 : tower ? TOWER_COLORS[tower] : 0xe0f898;
       g.fillStyle(color, 0.16).fillRect(x - 14, y - 14, 28, 28);
       g.lineStyle(2, color, 1).strokeRect(x - 14, y - 14, 28, 28);
+    }
+
+    private drawRange(x: number, y: number, tower: TowerKind, color: number, alpha: number): void {
+      const radius = TOWERS[tower].range * TILE;
+      this.outline.fillStyle(color, 0.07 * alpha / 0.72).fillCircle(x, y, radius);
+      this.outline.lineStyle(2, color, alpha).strokeCircle(x, y, radius);
+    }
+
+    /** The inspected structure: a bright corner frame, plus its range for a tower. */
+    private drawSelection(cell: number, alpha: number): void {
+      const g = this.outline;
+      const { x, y } = this.center(cell);
+      const tower = world.towerAt(cell);
+      if (tower) this.drawRange(x, y, tower, TOWER_COLORS[tower], 0.9 * alpha);
+      g.lineStyle(2, 0xffffff, alpha);
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const cx = x + sx * 16, cy = y + sy * 16;
+        g.lineBetween(cx, cy, cx - sx * 7, cy).lineBetween(cx, cy, cx, cy - sy * 7);
+      }
     }
 
     private publishStats(): void {
@@ -359,6 +398,12 @@ function drawTower(g: Phaser.GameObjects.Graphics, x: number, y: number, kind: T
     g.fillRect(x - width / 2, y - 13, width, 10);
   }
   g.fillStyle(0xffffff, 0.45).fillRect(x - 5, y - 3, 10, 2);
+}
+
+/** Upgrade pips along the tower's base: damage on the left, speed on the right, up to four each. */
+function drawLevels(g: Phaser.GameObjects.Graphics, x: number, y: number, damage: number, speed: number): void {
+  for (let i = 0; i < Math.min(damage, 4); i++) g.fillStyle(0xffb46b).fillRect(x + 4 + i * 3, y + 28, 2, 2);
+  for (let i = 0; i < Math.min(speed, 4); i++) g.fillStyle(0x8de1f1).fillRect(x + 26 - i * 3, y + 28, 2, 2);
 }
 
 function drawRock(g: Phaser.GameObjects.Graphics, x: number, y: number, variant: boolean): void {

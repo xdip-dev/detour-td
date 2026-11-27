@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, MONSTERS, monsterLives, TOWERS, TOWER_REFUND, WAVES, waveSchedule } from '../game/config';
-import type { MonsterKind, TowerKind } from '../game/config';
+import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, LIMITS, MONSTERS, monsterLives, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
+import type { MonsterKind, TowerKind, UpgradeTrack } from '../game/config';
 import { generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
-import type { EditResult, WaveTally } from '../game/world';
+import type { EditResult, StructureView, WaveTally } from '../game/world';
 import { Icon } from './Icon';
 import { MazeBoard } from './MazeBoard';
 import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
@@ -48,7 +48,11 @@ const EDIT_FEEDBACK: Record<Exclude<EditResult, 'ok'>, string> = {
   route: 'Cette construction couperait le trajet obligatoire.',
   stranded: 'Cette construction coincerait un monstre déjà en route.',
   gold: 'Vous n’avez pas assez d’or pour cette action.',
+  limit: `Limite atteinte : ${LIMITS.walls} murs et ${LIMITS.towers} tours au maximum. Déplacez ou retirez une construction.`,
+  'no-tower': 'Seules les tours peuvent être améliorées.',
 };
+const UPGRADE_LABELS: Record<UpgradeTrack, string> = { damage: 'Dégâts', speed: 'Cadence' };
+type ConstructionTool = Exclude<BuildTool, 'break-rock' | 'move'>;
 
 function seedLink(seed: string): URL {
   const url = new URL(window.location.href);
@@ -106,8 +110,10 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const [world] = useState(() => new MazeWorld(generateMap(seed)));
   const [draft, setDraft] = useState(seed);
   const [toolTab, setToolTab] = useState<ToolTab>('construction');
-  const [constructionTool, setConstructionTool] = useState<Exclude<BuildTool, 'break-rock'>>('place');
+  const [constructionTool, setConstructionTool] = useState<ConstructionTool>('select');
   const [rockToolSelected, setRockToolSelected] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [moving, setMoving] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState<CombatSpeed>(1);
@@ -121,7 +127,23 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const ended = stats.phase === 'victory' || stats.phase === 'defeat';
   const nextWave = WAVES[stats.wave];
   const waveNet = stats.waveTally.livesGained - stats.waveTally.livesLost;
-  const tool = toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : null;
+  const tool: BuildTool = moving ? 'move' : toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : 'select';
+  const inspected = selected === null ? undefined : world.structureAt(selected);
+  const counts = world.structureCounts;
+
+  // Escape steps back: cancel a move, then drop the active tool, then clear the inspection.
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      if (moving) setMoving(false);
+      else if (tool !== 'select') {
+        setConstructionTool('select');
+        setRockToolSelected(false);
+      } else setSelected(null);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moving, tool]);
 
   function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -155,6 +177,29 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   function selectToolTab(tab: ToolTab) {
     setToolTab(tab);
     setRockToolSelected(false);
+    setMoving(false);
+  }
+
+  function chooseConstructionTool(next: ConstructionTool) {
+    setConstructionTool(next);
+    setMoving(false);
+  }
+
+  function upgrade(track: UpgradeTrack) {
+    if (selected === null) return;
+    const result = world.dispatch({ type: 'upgrade', cell: selected, track });
+    if (result === 'ok') setStats(world.stats());
+    const level = world.structureAt(selected);
+    setStatus({
+      text: result === 'ok' && level?.type === 'tower' ? `${UPGRADE_LABELS[track]} amélioré${track === 'speed' ? 'e' : 's'} : niveau ${level.levels[track]}.` : result === 'ok' ? '' : EDIT_FEEDBACK[result],
+      invalid: result !== 'ok',
+    });
+  }
+
+  function startMove() {
+    if (selected === null || locked) return;
+    setMoving(!moving);
+    if (!moving) setStatus({ text: 'Choisissez la case de destination. Échap pour annuler.', invalid: false });
   }
 
   function handleToolTabKey(event: KeyboardEvent<HTMLDivElement>) {
@@ -172,10 +217,22 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   }
 
   function edit(mode: BuildTool, cell: number) {
+    if (mode === 'select') {
+      setSelected(world.structureAt(cell) ? cell : null);
+      return;
+    }
     const before = world.navigation.distance;
     let action: string;
     let result: EditResult;
-    if (mode === 'remove') {
+    if (mode === 'move') {
+      if (selected === null) return;
+      action = world.towerAt(selected) ? 'Tour déplacée.' : 'Mur déplacé.';
+      result = world.dispatch({ type: 'move', from: selected, to: cell });
+      if (result === 'ok') {
+        setSelected(cell);
+        setMoving(false);
+      }
+    } else if (mode === 'remove') {
       action = world.towerAt(cell) ? 'Tour retirée.' : 'Mur retiré.';
       result = world.dispatch({ type: mode, cell });
     } else if (mode === 'break-rock') {
@@ -188,6 +245,10 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     if (result === 'ok') {
       setStats(world.stats());
       if (mode === 'break-rock') setRockToolSelected(false);
+      if (mode === 'remove' && cell === selected) {
+        setSelected(null);
+        setMoving(false);
+      }
     }
     const change = world.navigation.distance - before;
     const delta = change === 0 ? '' : ` Trajet : ${change > 0 ? '+' : '−'}${Math.abs(change)} cases.`;
@@ -197,6 +258,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   function launchWave() {
     if (!nextWave || !world.dispatch({ type: 'start-wave' })) return;
     setStats(world.stats());
+    setMoving(false);
     setPaused(false);
     setStatus({
       text: `Vague ${stats.wave + 1} lancée. ${waveSchedule(nextWave).length} monstres se dirigent vers la première balise.`,
@@ -207,6 +269,8 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   function restartWaves() {
     world.dispatch({ type: 'restart-waves' });
     setStats(world.stats());
+    setSelected(null);
+    setMoving(false);
     setPaused(false);
     setStatus({ text: 'Nouvelle partie : terrain, or et vies restaurés. Préparez la vague 1.', invalid: false });
   }
@@ -237,7 +301,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <p>{stats.completed} / {WAVES.length} vagues terminées · {stats.lives} vies restantes · {stats.livesGained} vies gagnées · {stats.livesLost} vies perdues ({signed(stats.livesGained - stats.livesLost)}) · {stats.killed} éliminations · {stats.damage} dégâts utiles</p>
           <button className="primary" onClick={restartWaves}>Rejouer la même seed</button>
         </section>}
-        <MazeBoard speed={speed} locked={locked} world={world} tool={tool} showRoute={showRoute} paused={paused} onEdit={edit} onStats={setStats} />
+        <MazeBoard speed={speed} locked={locked} world={world} tool={tool} selected={inspected ? selected : null} showRoute={showRoute} paused={paused} onEdit={edit} onStats={setStats} />
         <ul className="legend" aria-label="Légende">
           <li><span className="legend-spawn">▶</span> Départ</li>
           <li><span className="legend-check">1</span> Balise</li>
@@ -284,17 +348,24 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <p className="panel-hint" role="status">{locked ? ended ? 'Partie terminée. Rejouez pour construire.' : 'Construction disponible entre les vagues' : 'Préparez votre défense, puis lancez la prochaine vague.'}</p>
           <div id="construction-panel" role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
             <div className="tool-picker" role="group" aria-label="Outil de construction">
-              <button type="button" disabled={locked} aria-pressed={constructionTool === 'place'} onClick={() => setConstructionTool('place')}>
+              <button type="button" className="select-tool" aria-pressed={constructionTool === 'select' && !moving} onClick={() => chooseConstructionTool('select')}>
+                Sélection <kbd>Échap</kbd>
+              </button>
+              <button type="button" disabled={locked} aria-pressed={constructionTool === 'place'} onClick={() => chooseConstructionTool('place')}>
                 <Icon name="block" size={16} /> Mur <span className="build-cost">{ECONOMY.wallCost} or</span>
               </button>
-              <button type="button" disabled={locked} aria-pressed={constructionTool === 'remove'} onClick={() => setConstructionTool('remove')}><Icon name="remove" size={16} /> Retirer</button>
+              <button type="button" disabled={locked} aria-pressed={constructionTool === 'remove'} onClick={() => chooseConstructionTool('remove')}><Icon name="remove" size={16} /> Retirer</button>
             </div>
+            <p className="structure-counts">
+              <span className={counts.walls >= LIMITS.walls ? 'full' : undefined}>Murs <b>{counts.walls} / {LIMITS.walls}</b></span>
+              <span className={counts.towers >= LIMITS.towers ? 'full' : undefined}>Tours <b>{counts.towers} / {LIMITS.towers}</b></span>
+            </p>
             <div className="tower-picker" role="group" aria-label="Type de tour">
               {TOWER_KINDS.map((kind) => {
                 const tower = TOWERS[kind];
                 return (
                   <button className={`tower-option tower-${kind}`} key={kind} type="button" disabled={locked} aria-pressed={constructionTool === kind}
-                    onClick={() => setConstructionTool(kind)}>
+                    onClick={() => chooseConstructionTool(kind)}>
                     <span className="tower-swatch" />
                     <span className="tower-copy">
                       <strong>{TOWER_LABELS[kind]}</strong>
@@ -311,7 +382,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
                 );
               })}
             </div>
-            <p className="panel-hint">Survolez la carte pour voir la portée. Retirer ou clic droit · Mur +{ECONOMY.wallRefund} or · Tour +{TOWER_REFUND} or.</p>
+            <p className="panel-hint">L’outil reste actif après une pose · Échap pour revenir à la sélection. Retirer ou clic droit · Mur +{ECONOMY.wallRefund} or · Tour +{TOWER_REFUND} or (améliorations non remboursées).</p>
           </div>
           <div id="skill-panel" role="tabpanel" aria-labelledby="skill-tab" hidden={toolTab !== 'skill'}>
             <button className="secondary skill-action" type="button" disabled={locked} aria-pressed={rockToolSelected}
@@ -325,9 +396,12 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           </div>
         </section>
 
+        <Inspector world={world} structure={inspected} cell={selected} locked={locked} moving={moving}
+          onUpgrade={upgrade} onMove={startMove} onSell={() => selected !== null && edit('remove', selected)} />
+
         <section className="tool-panel">
           <div className="panel-heading">
-            <span className="section-index">03</span><h2>Vagues</h2>
+            <span className="section-index">04</span><h2>Vagues</h2>
             <button type="button" className="secondary restart-waves" onClick={restartWaves}
               title="Réinitialiser entièrement la partie sur cette seed">
               <Icon name="restart" size={15} /> {waveInProgress ? 'Recommencer la partie' : 'Rejouer la même seed'}
@@ -371,5 +445,82 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
         </section>
       </aside>
     </div>
+  );
+}
+
+interface InspectorProps {
+  world: MazeWorld;
+  structure: StructureView | undefined;
+  cell: number | null;
+  locked: boolean;
+  moving: boolean;
+  onUpgrade: (track: UpgradeTrack) => void;
+  onMove: () => void;
+  onSell: () => void;
+}
+
+function rate(value: number): string {
+  return format.format(Math.round(value * 100) / 100);
+}
+
+function Inspector({ world, structure, cell, locked, moving, onUpgrade, onMove, onSell }: InspectorProps) {
+  const actions = structure && cell !== null && (
+    <div className="inspector-actions">
+      <button type="button" className="secondary" disabled={locked} aria-pressed={moving} onClick={onMove}>
+        {moving ? 'Annuler le déplacement' : 'Déplacer'} <span className="build-cost">gratuit</span>
+      </button>
+      <button type="button" className="secondary" disabled={locked} onClick={onSell}>
+        {structure.type === 'tower' ? 'Vendre' : 'Retirer'} <span className="build-cost">+{structure.type === 'tower' ? TOWER_REFUND : ECONOMY.wallRefund} or</span>
+      </button>
+    </div>
+  );
+  let body;
+  if (!structure || cell === null) {
+    body = <p className="panel-hint">Avec l’outil Sélection, cliquez sur une tour ou un mur pour l’inspecter.</p>;
+  } else if (structure.type === 'wall') {
+    body = <><h3 className="inspector-title">Mur</h3><p className="panel-hint">Bloque le passage sans attaquer.</p>{actions}</>;
+  } else {
+    const { kind, levels } = structure;
+    const stats = towerStats(TOWERS[kind], levels);
+    const next: Record<UpgradeTrack, ReturnType<typeof towerStats>> = {
+      damage: towerStats(TOWERS[kind], { ...levels, damage: levels.damage + 1 }),
+      speed: towerStats(TOWERS[kind], { ...levels, speed: levels.speed + 1 }),
+    };
+    body = (
+      <>
+        <h3 className={`inspector-title tower-${kind}`}><span className="tower-swatch" />{TOWER_LABELS[kind]}</h3>
+        <dl className="inspector-stats">
+          <div><dt>Dégâts</dt><dd>{stats.damage}</dd></div>
+          <div><dt>Cadence</dt><dd>{rate(stats.shotsPerSecond)} <small>tir/s</small></dd></div>
+          <div><dt>Portée</dt><dd>{format.format(stats.range)} <small>cases</small></dd></div>
+          <div><dt>Cibles</dt><dd>{stats.targets ?? 'toutes'}</dd></div>
+          <div><dt>Dégâts/s</dt><dd>{rate(stats.damage * stats.shotsPerSecond)} <small>par cible</small></dd></div>
+        </dl>
+        <div className="upgrade-list">
+          {(['damage', 'speed'] as const).map((track) => {
+            const cost = upgradeCost(levels[track]);
+            return (
+              <button key={track} type="button" className="secondary upgrade-option" disabled={world.previewUpgrade(cell, track) !== 'ok'} onClick={() => onUpgrade(track)}>
+                <span className="upgrade-copy">
+                  <strong>{UPGRADE_LABELS[track]} <small>niv. {levels[track]}</small></strong>
+                  <small>{track === 'damage'
+                    ? `${stats.damage} → ${next.damage.damage} (+${UPGRADES.damagePerLevel})`
+                    : `${rate(stats.shotsPerSecond)} → ${rate(next.speed.shotsPerSecond)} tir/s (+${UPGRADES.speedPerLevel * 100} %)`}</small>
+                </span>
+                <span className="build-cost">{cost} or</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="panel-hint">Améliorations possibles pendant les vagues, non remboursées à la vente.</p>
+        {actions}
+      </>
+    );
+  }
+  return (
+    <section className="tool-panel inspector" aria-labelledby="inspector-title">
+      <div className="panel-heading"><span className="section-index">03</span><h2 id="inspector-title">Inspecteur</h2></div>
+      {body}
+    </section>
   );
 }

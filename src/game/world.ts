@@ -1,5 +1,5 @@
-import { ECONOMY, GAME, monsterLives, waveSchedule, MONSTERS, SIMULATION, TOWERS, TOWER_REFUND, WAVES } from './config';
-import type { MonsterKind, Spawn, TowerKind } from './config';
+import { ECONOMY, GAME, LIMITS, monsterLives, waveSchedule, MONSTERS, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
+import type { MonsterKind, Spawn, TowerKind, TowerLevels, UpgradeTrack } from './config';
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
 import { buildNavigation, nextStep } from './navigation';
@@ -7,8 +7,14 @@ import type { Navigation } from './navigation';
 
 export type EditTool = 'place' | 'remove' | 'break-rock';
 export type Phase = 'preparation' | 'wave' | 'victory' | 'defeat';
-export type EditResult = 'locked' | 'ok' | 'bounds' | 'terrain' | 'no-rock' | 'waypoint' | 'occupied' | 'empty' | 'enemy' | 'route' | 'stranded' | 'gold';
-type EditCommand = { type: 'place'; cell: number; tower?: TowerKind } | { type: 'remove' | 'break-rock'; cell: number };
+export type EditResult = 'locked' | 'ok' | 'bounds' | 'terrain' | 'no-rock' | 'waypoint' | 'occupied' | 'empty' | 'enemy' | 'route' | 'stranded' | 'gold' | 'limit' | 'no-tower';
+type EditCommand =
+  | { type: 'place'; cell: number; tower?: TowerKind }
+  | { type: 'remove' | 'break-rock'; cell: number }
+  // Free; the tower keeps its upgrades and cooldown.
+  | { type: 'move'; from: number; to: number }
+  // The only command accepted during a wave, since it leaves the maze unchanged.
+  | { type: 'upgrade'; cell: number; track: UpgradeTrack };
 type WaveCommand = { type: 'start-wave' } | { type: 'restart-waves' };
 export type MazeCommand = EditCommand | WaveCommand;
 
@@ -35,7 +41,15 @@ export interface EnemyView extends Point {
 interface Tower {
   readonly kind: TowerKind;
   readyAt: number;
+  levels: TowerLevels;
 }
+
+export interface TowerView {
+  readonly kind: TowerKind;
+  readonly levels: TowerLevels;
+}
+
+export type StructureView = { readonly type: 'wall' } | ({ readonly type: 'tower' } & TowerView);
 
 export interface Shot {
   readonly cell: number;
@@ -130,6 +144,25 @@ export class MazeWorld {
     return this.towers.get(cell)?.kind;
   }
 
+  /** The wall or tower on a cell, with its upgrade levels for a tower. */
+  structureAt(cell: number): StructureView | undefined {
+    const tower = this.towers.get(cell);
+    if (tower) return { type: 'tower', ...this.view(tower) };
+    return this.placed.has(cell) ? { type: 'wall' } : undefined;
+  }
+
+  get structureCounts(): { readonly walls: number; readonly towers: number } {
+    return { walls: this.placed.size - this.towers.size, towers: this.towers.size };
+  }
+
+  previewMove(from: number, to: number): EditResult {
+    return this.propose({ type: 'move', from, to }).result;
+  }
+
+  previewUpgrade(cell: number, track: UpgradeTrack): EditResult {
+    return this.proposeUpgrade(cell, track).result;
+  }
+
   stats(): RunStats {
     return {
       phase: this.phase, lives: this.lives, completed: this.completed, damage: this.damage,
@@ -147,7 +180,8 @@ export class MazeWorld {
   }
 
   preview(tool: EditTool, cell: number, tower?: TowerKind): EditResult {
-    return this.propose(tool, cell, tower).result;
+    const command: EditCommand = tool === 'place' ? { type: tool, cell, tower } : { type: tool, cell };
+    return this.propose(command).result;
   }
 
   dispatch(command: EditCommand): EditResult;
@@ -168,14 +202,32 @@ export class MazeWorld {
       return true;
     }
 
-    const proposal = this.propose(command.type, command.cell, command.type === 'place' ? command.tower : undefined);
+    if (command.type === 'upgrade') {
+      const proposal = this.proposeUpgrade(command.cell, command.track);
+      if (proposal.result === 'ok') {
+        this.gold -= proposal.cost;
+        proposal.tower.levels = { ...proposal.tower.levels, [command.track]: proposal.tower.levels[command.track] + 1 };
+        this.edits++;
+      }
+      return proposal.result;
+    }
+
+    const proposal = this.propose(command);
     if (proposal.result === 'ok') {
       this.gold += proposal.goldChange;
       this.currentMap = proposal.map;
       this.placed = proposal.obstacles;
       this.nav = proposal.nav;
       if (command.type === 'remove') this.towers.delete(command.cell);
-      else if (command.type === 'place' && command.tower) this.towers.set(command.cell, { kind: command.tower, readyAt: this.tick });
+      else if (command.type === 'place' && command.tower) {
+        this.towers.set(command.cell, { kind: command.tower, readyAt: this.tick, levels: { damage: 0, speed: 0 } });
+      } else if (command.type === 'move') {
+        const tower = this.towers.get(command.from);
+        if (tower) {
+          this.towers.delete(command.from);
+          this.towers.set(command.to, tower);
+        }
+      }
       this.edits++;
     }
     return proposal.result;
@@ -278,10 +330,8 @@ export class MazeWorld {
     const downed = new Set<Enemy>();
     for (const [cell, tower] of this.towers) {
       if (this.tick < tower.readyAt) continue;
-      const stats = TOWERS[tower.kind];
-      const { damage, range, shotsPerSecond } = stats;
       // The explosion has no target limit: it hits every enemy in range, centred on the tower.
-      const limit = 'targets' in stats ? stats.targets : undefined;
+      const { damage, range, shotsPerSecond, targets: limit } = towerStats(TOWERS[tower.kind], tower.levels);
       const center = cellPoint(this.map, cell);
       let hits = 0;
       // Enemies stay in spawn order. Later towers skip monsters killed earlier in the tick.
@@ -319,38 +369,78 @@ export class MazeWorld {
     this.outcomes.push({ kind: 'kill', point: position, enemy: enemy.id, lives: gained });
   }
 
-  private propose(tool: EditTool, cell: number, tower?: TowerKind):
+  private view(tower: Tower): TowerView {
+    return { kind: tower.kind, levels: tower.levels };
+  }
+
+  private proposeUpgrade(cell: number, track: UpgradeTrack):
+    | { result: 'ok'; cost: number; tower: Tower }
+    | { result: Exclude<EditResult, 'ok'> } {
+    if (this.phase !== 'preparation' && this.phase !== 'wave') return { result: 'locked' };
+    const tower = this.towers.get(cell);
+    if (!tower) return { result: 'no-tower' };
+    const cost = upgradeCost(tower.levels[track]);
+    if (this.gold < cost) return { result: 'gold' };
+    return { result: 'ok', cost, tower };
+  }
+
+  /** Checks that a cell can receive a structure: on the map, free, and not a waypoint or rock. */
+  private freeCell(cell: number): Exclude<EditResult, 'ok'> | undefined {
+    if (this.waypoints.includes(cell)) return 'waypoint';
+    if (this.map.terrain.has(cell)) return 'terrain';
+    if (this.placed.has(cell)) return 'occupied';
+    if (this.enemies.some((enemy) => enemy.cell === cell || enemy.nextCell === cell)) return 'enemy';
+    return undefined;
+  }
+
+  private inBounds(cell: number): boolean {
+    return Number.isInteger(cell) && cell >= 0 && cell < this.map.width * this.map.height;
+  }
+
+  private propose(command: Exclude<EditCommand, { type: 'upgrade' }>):
     | { result: 'ok'; goldChange: number; map: MazeMap; obstacles: Set<number>; nav: Navigation }
     | { result: Exclude<EditResult, 'ok'> } {
     if (this.phase !== 'preparation') return { result: 'locked' };
-    if (!Number.isInteger(cell) || cell < 0 || cell >= this.map.width * this.map.height) return { result: 'bounds' };
-    if (this.waypoints.includes(cell)) return { result: 'waypoint' };
-
-    const rock = this.map.terrain.has(cell);
-    if (rock && tool !== 'break-rock') return { result: 'terrain' };
-
-    let goldChange: number;
-    if (tool === 'break-rock') {
-      if (!rock) return { result: 'no-rock' };
-      goldChange = -ECONOMY.rockRemovalCost;
-    } else if (tool === 'remove') {
-      if (!this.placed.has(cell)) return { result: 'empty' };
-      goldChange = this.towers.has(cell) ? TOWER_REFUND : ECONOMY.wallRefund;
-    } else {
-      if (this.placed.has(cell)) return { result: 'occupied' };
-      if (this.enemies.some((enemy) => enemy.cell === cell || enemy.nextCell === cell)) return { result: 'enemy' };
-      goldChange = -(tower ? ECONOMY.towerCost : ECONOMY.wallCost);
-    }
-    if (this.gold + goldChange < 0) return { result: 'gold' };
-
     let map = this.map;
     const obstacles = new Set(this.placed);
-    if (tool === 'break-rock') {
-      const terrain = new Set(map.terrain);
-      terrain.delete(cell);
-      map = { ...map, terrain };
-    } else if (tool === 'remove') obstacles.delete(cell);
-    else obstacles.add(cell);
+    let goldChange = 0;
+
+    if (command.type === 'move') {
+      const { from, to } = command;
+      if (!this.inBounds(from) || !this.inBounds(to)) return { result: 'bounds' };
+      if (!this.placed.has(from)) return { result: 'empty' };
+      const blocked = this.freeCell(to);
+      if (blocked) return { result: blocked };
+      obstacles.delete(from);
+      obstacles.add(to);
+    } else {
+      const { cell } = command;
+      if (!this.inBounds(cell)) return { result: 'bounds' };
+      if (this.waypoints.includes(cell)) return { result: 'waypoint' };
+      const rock = this.map.terrain.has(cell);
+      if (rock && command.type !== 'break-rock') return { result: 'terrain' };
+
+      if (command.type === 'break-rock') {
+        if (!rock) return { result: 'no-rock' };
+        goldChange = -ECONOMY.rockRemovalCost;
+        const terrain = new Set(map.terrain);
+        terrain.delete(cell);
+        map = { ...map, terrain };
+      } else if (command.type === 'remove') {
+        if (!this.placed.has(cell)) return { result: 'empty' };
+        goldChange = this.towers.has(cell) ? TOWER_REFUND : ECONOMY.wallRefund;
+        obstacles.delete(cell);
+      } else {
+        const tower = command.type === 'place' ? command.tower : undefined;
+        const blocked = this.freeCell(cell);
+        if (blocked) return { result: blocked };
+        const { walls, towers } = this.structureCounts;
+        if (tower ? towers >= LIMITS.towers : walls >= LIMITS.walls) return { result: 'limit' };
+        goldChange = -(tower ? ECONOMY.towerCost : ECONOMY.wallCost);
+        obstacles.add(cell);
+      }
+    }
+    if (this.gold + goldChange < 0) return { result: 'gold' };
 
     const nav = buildNavigation(map, obstacles);
     if (!nav) return { result: 'route' };

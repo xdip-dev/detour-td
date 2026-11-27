@@ -7,6 +7,7 @@ import type { BoardControls, BuildTool, CombatSpeed } from '../rendering/mazeSce
 interface Props {
   world: MazeWorld;
   tool: BuildTool | null;
+  selected: number | null;
   showRoute: boolean;
   paused: boolean;
   locked: boolean;
@@ -15,16 +16,16 @@ interface Props {
   onStats: (stats: RunStats) => void;
 }
 
-export function MazeBoard({ world, tool, showRoute, paused, locked, speed, onEdit, onStats }: Props) {
+export function MazeBoard({ world, tool, selected, showRoute, paused, locked, speed, onEdit, onStats }: Props) {
   const parent = useRef<HTMLDivElement>(null);
-  const controls = useRef<BoardControls>({ hover: null, tool, showRoute, paused, speed });
+  const controls = useRef<BoardControls>({ hover: null, selected, tool, showRoute, paused, speed });
   const selection = useRef(0);
   const [loading, setLoading] = useState('loading');
   const { map } = world;
 
   useEffect(() => {
-    controls.current = { ...controls.current, tool, showRoute, paused, speed };
-  }, [tool, showRoute, paused, speed]);
+    controls.current = { ...controls.current, tool, selected, showRoute, paused, speed };
+  }, [tool, selected, showRoute, paused, speed]);
 
   useEffect(() => {
     let disposed = false;
@@ -54,9 +55,14 @@ export function MazeBoard({ world, tool, showRoute, paused, locked, speed, onEdi
     if (cell !== null) selection.current = cell;
   }
 
+  // Selecting only inspects, so it stays available while edits are locked.
+  function usable(mode: BuildTool): boolean {
+    return !locked || mode === 'select';
+  }
+
   function edit(event: MouseEvent<HTMLDivElement>, mode: BuildTool) {
     const cell = pointToCell(event);
-    if (!locked && cell !== null) {
+    if (usable(mode) && cell !== null) {
       hover(cell);
       onEdit(mode, cell);
     }
@@ -71,7 +77,7 @@ export function MazeBoard({ world, tool, showRoute, paused, locked, speed, onEdi
       case 'ArrowDown': y = Math.min(map.height - 1, y + 1); break;
       case 'Enter':
       case ' ':
-        if (!locked && tool !== null && (tool !== 'break-rock' || !event.repeat)) onEdit(tool, selection.current);
+        if (tool !== null && usable(tool) && (tool !== 'break-rock' || !event.repeat)) onEdit(tool, selection.current);
         break;
       default: return;
     }

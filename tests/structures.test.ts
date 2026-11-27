@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest';
+import { ECONOMY, LIMITS, SIMULATION, TOWERS, towerStats, upgradeCost, UPGRADES } from '../src/game/config';
+import type { MazeMap } from '../src/game/grid';
+import { MazeWorld } from '../src/game/world';
+
+// Three rows: the route runs along row 0, rows 1 and 2 are free to build on.
+function map(length = 80): MazeMap {
+  return { width: length, height: 3, seed: 'test', version: 1, terrain: new Set([length * 3 - 1]),
+    spawn: 0, checkpoints: [length - 3, length - 2, length - 1], exit: length * 2 - 1 };
+}
+type Internals = { gold: number; phase: string; tick: number; towers: Map<number, { readyAt: number }> };
+function state(world: MazeWorld) { return world as unknown as Internals; }
+function rich(world: MazeWorld) { state(world).gold = 10_000; return world; }
+
+describe('selling', () => {
+  it('refunds the full base price of a tower but none of its upgrades', () => {
+    const world = new MazeWorld(map());
+    expect(world.dispatch({ type: 'place', cell: 160, tower: 'long' })).toBe('ok');
+    expect(world.stats().gold).toBe(ECONOMY.startingGold - ECONOMY.towerCost);
+    expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' })).toBe('ok');
+    expect(world.dispatch({ type: 'remove', cell: 160 })).toBe('ok');
+    expect(world.stats().gold).toBe(ECONOMY.startingGold - upgradeCost(0));
+  });
+});
+
+describe('structure limits', () => {
+  it('caps walls and towers separately, and frees a slot when one is removed', () => {
+    const world = rich(new MazeWorld(map()));
+    for (let i = 0; i < LIMITS.walls; i++) expect(world.dispatch({ type: 'place', cell: 160 + i })).toBe('ok');
+    expect(world.preview('place', 180)).toBe('limit');
+    expect(world.dispatch({ type: 'place', cell: 180 })).toBe('limit');
+    for (let i = 0; i < LIMITS.towers; i++) expect(world.dispatch({ type: 'place', cell: 100 + i, tower: 'dual' })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: 110, tower: 'long' })).toBe('limit');
+    expect(world.structureCounts).toEqual({ walls: LIMITS.walls, towers: LIMITS.towers });
+
+    // Moving never counts against the limit.
+    expect(world.dispatch({ type: 'move', from: 160, to: 180 })).toBe('ok');
+    expect(world.dispatch({ type: 'move', from: 100, to: 110 })).toBe('ok');
+    expect(world.structureCounts).toEqual({ walls: LIMITS.walls, towers: LIMITS.towers });
+
+    expect(world.dispatch({ type: 'remove', cell: 110 })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: 110, tower: 'long' })).toBe('ok');
+    expect(world.dispatch({ type: 'remove', cell: 180 })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: 181 })).toBe('ok');
+  });
+});
+
+describe('moving', () => {
+  it('moves a tower for free, keeping its upgrades and cooldown', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' });
+    state(world).towers.get(160)!.readyAt = 7;
+    const gold = world.stats().gold;
+    const revision = world.revision;
+    expect(world.previewMove(160, 90)).toBe('ok');
+    expect(world.dispatch({ type: 'move', from: 160, to: 90 })).toBe('ok');
+    expect(world.stats().gold).toBe(gold);
+    expect(world.revision).toBe(revision + 1);
+    expect(world.structureAt(160)).toBeUndefined();
+    expect(world.structureAt(90)).toEqual({ type: 'tower', kind: 'long', levels: { damage: 0, speed: 1 } });
+    expect(state(world).towers.get(90)!.readyAt).toBe(7);
+    expect(world.obstacles).toEqual(new Set([90]));
+  });
+
+  it('moves a wall and refuses illegal destinations', () => {
+    const world = new MazeWorld(map());
+    for (const cell of [85, 165, 100, 101]) world.dispatch({ type: 'place', cell });
+    expect(world.structureAt(100)).toEqual({ type: 'wall' });
+    // Column 5 would be fully blocked once the wall is on row 0.
+    expect(world.dispatch({ type: 'move', from: 100, to: 5 })).toBe('route');
+    expect(world.dispatch({ type: 'move', from: 100, to: 101 })).toBe('occupied');
+    expect(world.dispatch({ type: 'move', from: 100, to: 100 })).toBe('occupied');
+    expect(world.dispatch({ type: 'move', from: 100, to: 0 })).toBe('waypoint');
+    expect(world.dispatch({ type: 'move', from: 100, to: 239 })).toBe('terrain');
+    expect(world.dispatch({ type: 'move', from: 102, to: 103 })).toBe('empty');
+    expect(world.dispatch({ type: 'move', from: 100, to: 999 })).toBe('bounds');
+    expect(world.obstacles).toEqual(new Set([85, 165, 100, 101]));
+    // Freeing the wall's old cell is taken into account: it may move onto the route it was not blocking.
+    expect(world.dispatch({ type: 'move', from: 165, to: 6 })).toBe('ok');
+    expect(world.obstacles).toEqual(new Set([85, 6, 100, 101]));
+  });
+
+  it('is only allowed in preparation', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    world.dispatch({ type: 'start-wave' });
+    expect(world.previewMove(160, 161)).toBe('locked');
+    expect(world.dispatch({ type: 'move', from: 160, to: 161 })).toBe('locked');
+    expect(world.towerAt(160)).toBe('long');
+  });
+});
+
+describe('upgrades', () => {
+  it('grows the cost exponentially per track, with independent tracks and no cap', () => {
+    expect([0, 1, 2, 3, 4].map(upgradeCost)).toEqual([8, 12, 18, 27, 41]);
+    const world = rich(new MazeWorld(map()));
+    world.dispatch({ type: 'place', cell: 160, tower: 'dual' });
+    let gold = world.stats().gold;
+    for (let level = 0; level < 12; level++) {
+      expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' })).toBe('ok');
+      gold -= upgradeCost(level);
+      expect(world.stats().gold).toBe(gold);
+    }
+    expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' })).toBe('ok');
+    expect(world.stats().gold).toBe(gold - upgradeCost(0));
+    expect(world.structureAt(160)).toMatchObject({ levels: { damage: 12, speed: 1 } });
+  });
+
+  it('applies to the effective stats used in combat', () => {
+    const levels = { damage: 2, speed: 3 };
+    const stats = towerStats(TOWERS.dual, levels);
+    expect(stats).toEqual({
+      damage: TOWERS.dual.damage + 2 * UPGRADES.damagePerLevel,
+      range: TOWERS.dual.range,
+      targets: TOWERS.dual.targets,
+      shotsPerSecond: TOWERS.dual.shotsPerSecond * (1 + 3 * UPGRADES.speedPerLevel),
+    });
+    expect(towerStats(TOWERS.short, levels)).not.toHaveProperty('targets');
+
+    // A long tower at 3 shots/s reloads in 10 ticks; one speed level (3.6 shots/s) brings it to 9.
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 81, tower: 'long' });
+    world.dispatch({ type: 'upgrade', cell: 81, track: 'speed' });
+    world.dispatch({ type: 'start-wave' });
+    let fired = 0;
+    for (let i = 0; i < 400 && fired === 0; i++) fired = world.step().length;
+    expect(fired).toBe(1);
+    expect(state(world).towers.get(81)!.readyAt - state(world).tick).toBe(Math.ceil(SIMULATION.tickRate / 3.6));
+  });
+
+  it('is the only change allowed during a wave and leaves the maze untouched', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    world.dispatch({ type: 'place', cell: 161 });
+    world.dispatch({ type: 'start-wave' });
+    world.step();
+    const nav = world.navigation;
+    const obstacles = world.obstacles;
+    const gold = world.stats().gold;
+    expect(world.previewUpgrade(160, 'damage')).toBe('ok');
+    expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' })).toBe('ok');
+    expect(world.stats().gold).toBe(gold - upgradeCost(0));
+    expect(world.navigation).toBe(nav);
+    expect(world.obstacles).toBe(obstacles);
+    expect(world.dispatch({ type: 'upgrade', cell: 161, track: 'damage' })).toBe('no-tower');
+    expect(world.dispatch({ type: 'upgrade', cell: 162, track: 'speed' })).toBe('no-tower');
+  });
+
+  it('refuses without enough gold, and once the run is over', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    state(world).gold = upgradeCost(0) - 1;
+    expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' })).toBe('gold');
+    expect(world.structureAt(160)).toMatchObject({ levels: { damage: 0, speed: 0 } });
+    state(world).gold = 100;
+    for (const phase of ['victory', 'defeat']) {
+      state(world).phase = phase;
+      expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' })).toBe('locked');
+    }
+  });
+
+  it('is cleared with the towers on restart', () => {
+    const world = new MazeWorld(map());
+    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' });
+    world.dispatch({ type: 'restart-waves' });
+    expect(world.structureAt(160)).toBeUndefined();
+    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    expect(world.structureAt(160)).toMatchObject({ levels: { damage: 0, speed: 0 } });
+  });
+});

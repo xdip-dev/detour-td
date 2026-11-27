@@ -13,7 +13,8 @@ export const ECONOMY = {
   startingGold: 50,
   waveReward: 25,
   towerCost: 10,
-  towerRefundRate: 0.75,
+  // Selling returns the full base price; upgrades are never refunded.
+  towerRefundRate: 1,
   wallCost: 1,
   wallRefund: 1,
   rockRemovalCost: 20,
@@ -33,6 +34,38 @@ export const TOWERS = {
 } as const;
 
 export type TowerKind = keyof typeof TOWERS;
+
+/** Structures standing on the map at once. Moving one does not count against the limit. */
+export const LIMITS = { walls: 15, towers: 5 } as const;
+
+// Each tower has two independent upgrade tracks with no cap. The n-th level (from 0) costs
+// ceil(baseCost × costGrowth^n). Damage stays an integer for now.
+export const UPGRADES = { baseCost: 8, costGrowth: 1.5, damagePerLevel: 1, speedPerLevel: 0.2 } as const;
+
+export type UpgradeTrack = 'damage' | 'speed';
+export type TowerLevels = Readonly<Record<UpgradeTrack, number>>;
+
+export function upgradeCost(level: number): number {
+  return Math.ceil(UPGRADES.baseCost * UPGRADES.costGrowth ** level);
+}
+
+export interface TowerStats {
+  readonly damage: number;
+  readonly range: number;
+  readonly shotsPerSecond: number;
+  /** Absent for the explosion, which hits every enemy in range. */
+  readonly targets?: number;
+}
+
+/** Effective stats of a tower after its upgrades, from its kind's base stats in TOWERS. */
+export function towerStats(base: TowerStats, levels: TowerLevels): TowerStats {
+  return {
+    damage: base.damage + levels.damage * UPGRADES.damagePerLevel,
+    range: base.range,
+    shotsPerSecond: base.shotsPerSecond * (1 + levels.speed * UPGRADES.speedPerLevel),
+    ...(base.targets === undefined ? {} : { targets: base.targets }),
+  };
+}
 
 interface MonsterStats { readonly hp: number; readonly cellsPerSecond: number; readonly lives?: number }
 
