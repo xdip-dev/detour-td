@@ -1,7 +1,9 @@
-import { ECONOMY, GAME, LIMITS, monsterLives, waveSchedule, MONSTERS, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
+import { ECONOMY, GAME, LIMITS, waveSchedule, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
 import type { MonsterKind, Spawn, TowerKind, TowerLevels, UpgradeTrack } from './config';
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
+import { createMonster } from './monster';
+import type { Hit, Monster } from './monster';
 import { buildNavigation, nextStep } from './navigation';
 import type { Navigation } from './navigation';
 
@@ -17,18 +19,6 @@ type EditCommand =
   | { type: 'upgrade'; cell: number; track: UpgradeTrack };
 type WaveCommand = { type: 'start-wave' } | { type: 'restart-waves' };
 export type MazeCommand = EditCommand | WaveCommand;
-
-interface Enemy {
-  id: number;
-  kind: MonsterKind;
-  hp: number;
-  cell: number;
-  nextCell?: number;
-  progress: number;
-  slowedUntil: number;
-  nextCheckpoint: number;
-  previous: Point;
-}
 
 export interface EnemyView extends Point {
   id: number;
@@ -110,7 +100,7 @@ export class MazeWorld {
   private edits = 0;
   private restarts = 0;
   private gold: number = ECONOMY.startingGold;
-  private enemies: Enemy[] = [];
+  private enemies: Monster[] = [];
   private tick = 0;
   private wave = 0;
   private pending = 0;
@@ -238,7 +228,7 @@ export class MazeWorld {
     if (this.phase !== 'wave') return [];
     this.tick++;
     while (this.pending > 0 && this.tick >= this.nextSpawnAt) this.spawnEnemy();
-    const survivors: Enemy[] = [];
+    const survivors: Monster[] = [];
     for (const enemy of this.enemies) {
       enemy.previous = this.position(enemy);
       if (this.advance(enemy)) survivors.push(enemy);
@@ -306,17 +296,7 @@ export class MazeWorld {
 
   private spawnEnemy(): void {
     const spawn = this.schedule[this.schedule.length - this.pending];
-    const monster = MONSTERS[spawn.monster];
-    this.enemies.push({
-      id: this.nextId++,
-      kind: spawn.monster,
-      hp: monster.hp,
-      cell: this.map.spawn,
-      progress: 0,
-      slowedUntil: 0,
-      nextCheckpoint: 0,
-      previous: cellPoint(this.map, this.map.spawn),
-    });
+    this.enemies.push(createMonster(this.nextId++, spawn.monster, this.map.spawn, cellPoint(this.map, this.map.spawn)));
     this.pending--;
     this.nextSpawnAt = this.pending > 0 ? this.waveStartedAt + this.schedule[this.schedule.length - this.pending].tick : Infinity;
   }
@@ -327,24 +307,24 @@ export class MazeWorld {
 
     const targets = this.enemies.map((enemy) => ({ enemy, position: this.position(enemy) }));
     // A monster killed this tick respawns at once but cannot be hit again until the next tick.
-    const downed = new Set<Enemy>();
+    const downed = new Set<Monster>();
     for (const [cell, tower] of this.towers) {
       if (this.tick < tower.readyAt) continue;
       // The explosion has no target limit: it hits every enemy in range, centred on the tower.
       const { damage, range, shotsPerSecond, targets: limit } = towerStats(TOWERS[tower.kind], tower.levels);
       const center = cellPoint(this.map, cell);
+      const hit: Hit = tower.kind === 'freeze'
+        ? { damage, slowedUntil: this.tick + Math.ceil(TOWERS.freeze.slowSeconds * SIMULATION.tickRate) }
+        : { damage };
       let hits = 0;
       // Enemies stay in spawn order. Later towers skip monsters killed earlier in the tick.
       for (const { enemy, position } of targets) {
         if (downed.has(enemy) || (position.x - center.x) ** 2 + (position.y - center.y) ** 2 > range ** 2) continue;
-        const useful = Math.min(damage, enemy.hp);
-        enemy.hp -= useful;
-        this.damage += useful;
-        if (enemy.hp === 0) {
+        const { dealt, killed } = enemy.takeDamage(hit);
+        this.damage += dealt;
+        if (killed) {
           downed.add(enemy);
-          this.respawn(enemy, position);
-        } else if (tower.kind === 'freeze') {
-          enemy.slowedUntil = this.tick + Math.ceil(TOWERS.freeze.slowSeconds * SIMULATION.tickRate);
+          this.onKill(enemy, position);
         }
         if (limit !== undefined) shots.push({ cell, kind: tower.kind, target: position });
         if (++hits === limit) break;
@@ -358,11 +338,10 @@ export class MazeWorld {
   }
 
   /** Overkill is lost: the monster comes back at full health, unslowed, on the same cell and course. */
-  private respawn(enemy: Enemy, position: Point): void {
-    enemy.hp = MONSTERS[enemy.kind].hp;
-    enemy.slowedUntil = 0;
+  private onKill(enemy: Monster, position: Point): void {
+    enemy.reset();
     this.killed++;
-    const gained = monsterLives(enemy.kind);
+    const gained = enemy.stats.lives;
     this.lives += gained;
     this.livesGained += gained;
     this.tally = { ...this.tally, kills: this.tally.kills + 1, livesGained: this.tally.livesGained + gained };
@@ -454,8 +433,8 @@ export class MazeWorld {
     return { result: 'ok', goldChange, map, obstacles, nav };
   }
 
-  private advance(enemy: Enemy): boolean {
-    let travel = MONSTERS[enemy.kind].cellsPerSecond / SIMULATION.tickRate * (this.tick < enemy.slowedUntil ? 1 - TOWERS.freeze.slowFraction : 1);
+  private advance(enemy: Monster): boolean {
+    let travel = enemy.stats.cellsPerSecond / SIMULATION.tickRate * (this.tick < enemy.slowedUntil ? 1 - TOWERS.freeze.slowFraction : 1);
     while (travel > 0) {
       if (enemy.nextCell === undefined) {
         enemy.nextCell = nextStep(this.map, this.nav.fields[enemy.nextCheckpoint], enemy.cell);
@@ -475,7 +454,7 @@ export class MazeWorld {
         enemy.nextCheckpoint++;
         if (enemy.nextCheckpoint === this.nav.fields.length) {
           this.finished++;
-          const lost = Math.min(this.lives, monsterLives(enemy.kind));
+          const lost = Math.min(this.lives, enemy.stats.lives);
           this.outcomes.push({ kind: 'exit', point: cellPoint(this.map, this.map.exit), enemy: enemy.id, lives: lost });
           this.lives -= lost;
           this.livesLost += lost;
@@ -487,7 +466,7 @@ export class MazeWorld {
     return true;
   }
 
-  private position(enemy: Enemy): Point {
+  private position(enemy: Monster): Point {
     const from = cellPoint(this.map, enemy.cell);
     if (enemy.nextCell === undefined) return from;
     const to = cellPoint(this.map, enemy.nextCell);

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ECONOMY, GAME, MONSTERS, monsterLives, SIMULATION, TOWERS, WAVES, waveSchedule } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import type { MazeMap } from '../src/game/grid';
+import { createMonster } from '../src/game/monster';
+import type { Monster } from '../src/game/monster';
 import { MazeWorld } from '../src/game/world';
 
 function map(length = 80): MazeMap {
@@ -17,13 +19,13 @@ function finish(world: MazeWorld) {
 // The public command/step API still drives all gameplay under test.
 type Internals = {
   tick: number; lives: number; pending: number;
-  enemies: { id: number; kind: 'heavy'; hp: number; cell: number; nextCell?: number; progress: number; nextCheckpoint: number; previous: { x: number; y: number }; slowedUntil: number }[];
+  enemies: Monster[];
   towers: Map<number, { kind: keyof typeof TOWERS; readyAt: number; levels: { damage: number; speed: number } }>;
 };
 const NO_LEVELS = { damage: 0, speed: 0 };
 function state(world: MazeWorld) { return world as unknown as Internals; }
-function enemy(id: number, x: number, hp: number = MONSTERS.heavy.hp) {
-  return { id, kind: 'heavy' as const, hp, cell: x, progress: 0, nextCheckpoint: 0, previous: { x, y: 0 }, slowedUntil: 0 };
+function enemy(id: number, x: number, hp: number = MONSTERS.heavy.hp, kind: keyof typeof MONSTERS = 'heavy') {
+  return Object.assign(createMonster(id, kind, x, { x, y: 0 }), { hp });
 }
 function combat(kind: keyof typeof TOWERS) {
   const world = new MazeWorld(map());
@@ -134,7 +136,7 @@ describe('useful damage and tower roles', () => {
     for (const kind of ['brute', 'boss'] as const) {
       const world = combat('long');
       state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS });
-      state(world).enemies = [{ ...enemy(100, 1, 0.5), kind } as never];
+      state(world).enemies = [enemy(100, 1, 0.5, kind)];
       const before = world.stats();
       world.step();
       expect(world.stats().lives - before.lives).toBe(monsterLives(kind));
@@ -169,7 +171,7 @@ describe('useful damage and tower roles', () => {
       const world = combat('long');
       state(world).lives = lives;
       state(world).enemies = [
-        { ...enemy(100, 79), nextCheckpoint: 3, nextCell: 159, progress: 0.99 },
+        Object.assign(enemy(100, 79), { nextCheckpoint: 3, nextCell: 159, progress: 0.99 }),
         enemy(101, 1, 0.5),
       ];
       const before = world.stats(); world.step();
@@ -185,7 +187,7 @@ describe('useful damage and tower roles', () => {
 
   it('respawns a killed monster in place, at full health and unslowed, on the same course', () => {
     const world = combat('long');
-    const target = { ...enemy(100, 1, 1), nextCell: 2, progress: 0.4, nextCheckpoint: 0, slowedUntil: 1000 };
+    const target = Object.assign(enemy(100, 1, 1), { nextCell: 2, progress: 0.4, nextCheckpoint: 0, slowedUntil: 1000 });
     state(world).enemies = [target];
     world.step();
     const [respawned] = state(world).enemies;
