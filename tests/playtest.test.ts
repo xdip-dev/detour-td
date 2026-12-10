@@ -32,5 +32,5 @@ it('plays all seven waves with five towers and their upgrades on the default see
     phase: 'victory', completed: 7, lives: 113, killed: 181, finished: 94,
     livesGained: 202, livesLost: 109, damage: 6396, gold: 37,
   });
-  expect(world.structureAt(248)).toEqual({ type: 'tower', kind: 'long', levels: { damage: 3, speed: 2 } });
+  expect(world.structureAt(248)).toMatchObject({ type: 'tower', kind: 'long', levels: { damage: 3, speed: 2 } });
 });

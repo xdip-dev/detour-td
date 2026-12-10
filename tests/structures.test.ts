@@ -58,7 +58,7 @@ describe('moving', () => {
     expect(world.stats().gold).toBe(gold);
     expect(world.revision).toBe(revision + 1);
     expect(world.structureAt(160)).toBeUndefined();
-    expect(world.structureAt(90)).toEqual({ type: 'tower', kind: 'long', levels: { damage: 0, speed: 1 } });
+    expect(world.structureAt(90)).toMatchObject({ type: 'tower', kind: 'long', levels: { damage: 0, speed: 1 } });
     expect(state(world).towers.get(90)!.readyAt).toBe(7);
     expect(world.obstacles).toEqual(new Set([90]));
   });

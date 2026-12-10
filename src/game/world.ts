@@ -32,11 +32,17 @@ interface Tower {
   readonly kind: TowerKind;
   readyAt: number;
   levels: TowerLevels;
+  /** Useful damage dealt since the tower was built; moving keeps it, selling drops it. */
+  damageTotal: number;
+  /** Useful damage dealt during the current wave, or the last one between waves. */
+  damageWave: number;
 }
 
 export interface TowerView {
   readonly kind: TowerKind;
   readonly levels: TowerLevels;
+  readonly damageTotal: number;
+  readonly damageWave: number;
 }
 
 export type StructureView = { readonly type: 'wall' } | ({ readonly type: 'tower' } & TowerView);
@@ -78,7 +84,6 @@ export interface RunStats {
   readonly livesGained: number;
   readonly livesLost: number;
   readonly waveTally: WaveTally;
-  readonly segmentsReached: readonly number[];
 }
 
 const EMPTY_TALLY: WaveTally = { kills: 0, exits: 0, livesGained: 0, livesLost: 0 };
@@ -111,13 +116,11 @@ export class MazeWorld {
   private livesGained = 0;
   private livesLost = 0;
   private tally: WaveTally = EMPTY_TALLY;
-  private readonly reached: number[];
 
   constructor(map: MazeMap) {
     this.originalMap = map;
     this.currentMap = map;
     this.waypoints = itinerary(map);
-    this.reached = this.waypoints.slice(1).map(() => 0);
     const nav = buildNavigation(map, this.placed);
     if (!nav) throw new Error('The map must have a complete route.');
     this.nav = nav;
@@ -165,7 +168,6 @@ export class MazeWorld {
       livesGained: this.livesGained,
       livesLost: this.livesLost,
       waveTally: this.tally,
-      segmentsReached: [...this.reached],
     };
   }
 
@@ -186,6 +188,7 @@ export class MazeWorld {
       this.wave++;
       this.phase = 'wave';
       this.tally = EMPTY_TALLY;
+      for (const tower of this.towers.values()) tower.damageWave = 0;
       this.pending = this.schedule.length;
       this.waveStartedAt = this.tick + 1;
       this.nextSpawnAt = this.waveStartedAt + this.schedule[0].tick;
@@ -210,7 +213,7 @@ export class MazeWorld {
       this.nav = proposal.nav;
       if (command.type === 'remove') this.towers.delete(command.cell);
       else if (command.type === 'place' && command.tower) {
-        this.towers.set(command.cell, { kind: command.tower, readyAt: this.tick, levels: { damage: 0, speed: 0 } });
+        this.towers.set(command.cell, { kind: command.tower, readyAt: this.tick, levels: { damage: 0, speed: 0 }, damageTotal: 0, damageWave: 0 });
       } else if (command.type === 'move') {
         const tower = this.towers.get(command.from);
         if (tower) {
@@ -291,7 +294,6 @@ export class MazeWorld {
     this.livesGained = 0;
     this.livesLost = 0;
     this.tally = EMPTY_TALLY;
-    this.reached.fill(0);
   }
 
   private spawnEnemy(): void {
@@ -322,6 +324,8 @@ export class MazeWorld {
         if (downed.has(enemy) || (position.x - center.x) ** 2 + (position.y - center.y) ** 2 > range ** 2) continue;
         const { dealt, killed } = enemy.takeDamage(hit);
         this.damage += dealt;
+        tower.damageTotal += dealt;
+        tower.damageWave += dealt;
         if (killed) {
           downed.add(enemy);
           this.onKill(enemy, position);
@@ -349,7 +353,7 @@ export class MazeWorld {
   }
 
   private view(tower: Tower): TowerView {
-    return { kind: tower.kind, levels: tower.levels };
+    return { kind: tower.kind, levels: tower.levels, damageTotal: tower.damageTotal, damageWave: tower.damageWave };
   }
 
   private proposeUpgrade(cell: number, track: UpgradeTrack):
@@ -450,7 +454,6 @@ export class MazeWorld {
       enemy.nextCell = undefined;
       enemy.progress = 0;
       if (enemy.cell === this.waypoints[enemy.nextCheckpoint + 1]) {
-        this.reached[enemy.nextCheckpoint]++;
         enemy.nextCheckpoint++;
         if (enemy.nextCheckpoint === this.nav.fields.length) {
           this.finished++;

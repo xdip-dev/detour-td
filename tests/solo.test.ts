@@ -20,7 +20,7 @@ function finish(world: MazeWorld) {
 type Internals = {
   tick: number; lives: number; pending: number;
   enemies: Monster[];
-  towers: Map<number, { kind: keyof typeof TOWERS; readyAt: number; levels: { damage: number; speed: number } }>;
+  towers: Map<number, { kind: keyof typeof TOWERS; readyAt: number; levels: { damage: number; speed: number }; damageTotal: number; damageWave: number }>;
 };
 const NO_LEVELS = { damage: 0, speed: 0 };
 function state(world: MazeWorld) { return world as unknown as Internals; }
@@ -117,7 +117,7 @@ describe('solo lifecycle', () => {
 describe('useful damage and tower roles', () => {
   it('caps overkill across multiple towers and counts each kill once, for one life and no gold', () => {
     const world = combat('long');
-    state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS });
+    state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
     state(world).enemies = [enemy(100, 1, 0.5)];
     const before = world.stats();
     expect(world.step()).toHaveLength(1);
@@ -135,7 +135,7 @@ describe('useful damage and tower roles', () => {
     expect(['standard', 'fast', 'heavy', 'brute', 'boss'].map(k => monsterLives(k as keyof typeof MONSTERS))).toEqual([1, 1, 1, 3, 10]);
     for (const kind of ['brute', 'boss'] as const) {
       const world = combat('long');
-      state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS });
+      state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
       state(world).enemies = [enemy(100, 1, 0.5, kind)];
       const before = world.stats();
       world.step();
@@ -203,8 +203,8 @@ describe('useful damage and tower roles', () => {
 
   it('keeps a respawned monster out of reach for the rest of the tick, then targetable again', () => {
     const world = combat('long');
-    state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS });
-    state(world).towers.set(83, { kind: 'short', readyAt: 0, levels: NO_LEVELS });
+    state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
+    state(world).towers.set(83, { kind: 'short', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
     state(world).enemies = [enemy(100, 2, 1)];
     const before = world.stats();
     expect(world.step().map(shot => shot.cell)).toEqual([81]);
@@ -250,6 +250,39 @@ describe('useful damage and tower roles', () => {
     expect(world.enemyViews()[0].slowed).toBe(false);
     expect(world.enemyViews()[0].x - previous).toBeCloseTo(base);
     expect(world.stats().waiting).toBe(WAVES[0].groups[0].count - 2);
+  });
+
+  it('credits each tower its own useful damage, per wave and in total, kept on move and dropped on sale', () => {
+    const world = new MazeWorld(map());
+    expect(world.dispatch({ type: 'place', cell: 81, tower: 'long' })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: 85, tower: 'dual' })).toBe('ok');
+    const credited = () => [81, 85].map((cell) => world.towerAt(cell) && world.structureAt(cell)) as { damageTotal: number; damageWave: number }[];
+    expect(credited()).toMatchObject([{ damageTotal: 0, damageWave: 0 }, { damageTotal: 0, damageWave: 0 }]);
+
+    world.dispatch({ type: 'start-wave' });
+    finish(world);
+    const first = credited();
+    expect(first[0].damageTotal).toBeGreaterThan(0);
+    expect(first[0].damageWave).toBe(first[0].damageTotal);
+    expect(first[0].damageTotal + first[1].damageTotal).toBeCloseTo(world.stats().damage);
+
+    // Moving keeps the tally; the next wave starts its own count.
+    expect(world.dispatch({ type: 'move', from: 85, to: 86 })).toBe('ok');
+    expect(world.structureAt(86)).toMatchObject({ damageTotal: first[1].damageTotal });
+    const scoreBefore = world.stats().damage;
+    world.dispatch({ type: 'start-wave' });
+    expect(world.structureAt(81)).toMatchObject({ damageWave: 0, damageTotal: first[0].damageTotal });
+    finish(world);
+    const long = world.structureAt(81) as { damageTotal: number; damageWave: number };
+    const dual = world.structureAt(86) as { damageTotal: number; damageWave: number };
+    expect(long.damageTotal).toBeCloseTo(first[0].damageTotal + long.damageWave);
+    expect(long.damageWave + dual.damageWave).toBeCloseTo(world.stats().damage - scoreBefore);
+
+    // Selling and rebuilding starts from zero.
+    expect(world.stats().phase).toBe('preparation');
+    expect(world.dispatch({ type: 'remove', cell: 81 })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: 81, tower: 'long' })).toBe('ok');
+    expect(world.structureAt(81)).toMatchObject({ damageTotal: 0, damageWave: 0 });
   });
 
   it('keeps damage to exited enemies in the final score', () => {

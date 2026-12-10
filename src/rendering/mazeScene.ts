@@ -8,23 +8,24 @@ import type { CombatOutcome, EditTool, MazeWorld, RunStats, Shot } from '../game
 const TILE = 32;
 const HALF = TILE / 2;
 const TICK_MS = 1000 / SIMULATION.tickRate;
-const SEGMENT_COLORS = [0x88cbb9, 0xc9e77c, 0xe6cf78, 0xebac81];
-const MARKERS = { spawn: 0x8fe5d6, checkpoint: 0xe0f898, exit: 0xffb48a };
-const TOWER_COLORS: Record<TowerKind, number> = { freeze: 0x77ccff, short: 0xffaa72, dual: 0x8de1f1, long: 0xc7a3f7 };
+// Plan d'architecte: chalk pastels on blueprint blue.
+const SEGMENT_COLORS = [0xf4f7fa, 0x9fe7d9, 0xffd48a, 0xf7b7c8];
+const MARKERS = { spawn: 0x7fe0d0, checkpoint: 0xf4f7fa, exit: 0xff6b5e };
+const TOWER_COLORS: Record<TowerKind, number> = { freeze: 0xbfe6ff, short: 0xff8a5c, dual: 0x7fe0d0, long: 0xc9b3ff };
 const MONSTER_STYLE: Record<MonsterKind, { color: number; size: number }> = {
-  heavy: { color: 0xd0b2fb, size: 10 },
-  standard: { color: 0xf3bd78, size: 8 },
-  fast: { color: 0xa4e7a1, size: 6 },
-  brute: { color: 0xff8f8f, size: 11 },
-  boss: { color: 0xff5f7a, size: 14 },
+  heavy: { color: 0xb59cff, size: 10 },
+  standard: { color: 0xffc27a, size: 8 },
+  fast: { color: 0x9bf0a6, size: 6 },
+  brute: { color: 0xff8a8a, size: 11 },
+  boss: { color: 0xff4f6d, size: 14 },
 };
 const SHOT_TICKS = 8;
 // Kill marker: a small fading ring and a rising "+N" (about 0.4 s at ×1), distinct from shots, blasts and exits.
 const KILL_TICKS = 12;
-const KILL_COLOR = 0xb8f5e4;
+const KILL_COLOR = 0x9fe7d9;
 const EXIT_TICKS = 18;
 const FLASH_TICKS = 6;
-const FLOAT_STYLE = { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold', stroke: '#141c13', strokeThickness: 3 };
+const FLOAT_STYLE = { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold', stroke: '#0b1a2c', strokeThickness: 3 };
 
 /** `select` inspects a structure; `move` picks the destination of the selected one. */
 export type BuildTool = EditTool | TowerKind | 'select' | 'move';
@@ -84,10 +85,10 @@ export function mountMaze(
         if (i === 0 || i === points.length - 1) {
           const g = this.tokens;
           if (i === 0) {
-            g.fillStyle(0x1a291f).fillRect(x - 6, y - 5, 4, 10);
+            g.fillStyle(0x0f2e2a).fillRect(x - 6, y - 5, 4, 10);
             g.fillTriangle(x - 1, y - 6, x + 6, y, x - 1, y + 6);
           } else {
-            g.fillStyle(0x392b21).fillRect(x - 6, y - 6, 3, 12).fillRect(x + 3, y - 6, 3, 12);
+            g.fillStyle(0x3d1512).fillRect(x - 6, y - 6, 3, 12).fillRect(x + 3, y - 6, 3, 12);
             g.fillRect(x - 3, y - 6, 6, 3).fillRect(x - 3, y + 3, 6, 3);
           }
         } else {
@@ -95,7 +96,7 @@ export function mountMaze(
             fontFamily: 'monospace',
             fontSize: '15px',
             fontStyle: 'bold',
-            color: '#242d18',
+            color: '#13263f',
           }).setOrigin(0.5).setDepth(1);
         }
       }
@@ -159,7 +160,7 @@ export function mountMaze(
       this.outcomes.push({ ...outcome, expiresAt: this.elapsedTicks + ticks });
       if (kill) this.flashes.set(outcome.enemy, this.elapsedTicks + FLASH_TICKS);
       const x = outcome.point.x * TILE + HALF, y = outcome.point.y * TILE + HALF - (kill ? 14 : 18);
-      const label = this.add.text(x, y, `${kill ? '+' : '−'}${outcome.lives}`, { ...FLOAT_STYLE, color: kill ? '#b8f5e4' : '#ff7a68' })
+      const label = this.add.text(x, y, `${kill ? '+' : '−'}${outcome.lives}`, { ...FLOAT_STYLE, color: kill ? '#9fe7d9' : '#ff6b5e' })
         .setOrigin(0.5).setDepth(2);
       this.floats.push({ label, y, rise: kill ? 10 : 8, createdAt: this.elapsedTicks, expiresAt: this.elapsedTicks + ticks });
     }
@@ -195,22 +196,19 @@ export function mountMaze(
           const px = x * TILE;
           const py = y * TILE;
           const noise = (Math.imul(cell + 17, 0x45d9f3b) >>> 18) % 31;
-          g.fillStyle((x + y) % 2 === 0 ? 0x303a2c : 0x2b3528).fillRect(px + 1, py + 1, TILE - 1, TILE - 1);
+          // Blueprint paper: the canvas background shows through as grid lines, stronger every 6 cells.
+          g.fillStyle(0x1d3a5f).fillRect(px + 1, py + 1, TILE - 1, TILE - 1);
+          if (x % 6 === 0) g.fillStyle(0x3b5f8c, 0.55).fillRect(px, py, 1, TILE);
+          if (y % 6 === 0) g.fillStyle(0x3b5f8c, 0.55).fillRect(px, py, TILE, 1);
 
           if (terrain.has(cell)) {
-            g.fillStyle(0x252c23).fillRect(px + 1, py + 1, TILE - 1, TILE - 1);
-            drawRock(g, px + noise % 5, py + noise % 4, noise % 2 === 0);
+            drawRock(g, px, py, noise);
           } else if (world.obstacles.has(cell)) {
             const structure = world.structureAt(cell);
             if (structure?.type === 'tower') {
               drawTower(g, px + HALF, py + HALF, structure.kind);
               drawLevels(g, px, py, structure.levels.damage, structure.levels.speed);
             } else drawWall(g, px, py);
-          } else if (noise < 10) {
-            g.fillStyle(0x46543b, 0.74).fillRect(px + noise + 3, py + 7 + noise, 2, 3);
-            g.fillRect(px + noise + 6, py + 9 + noise, 2, 2);
-          } else if (noise > 23) {
-            g.fillStyle(0x4b5840, 0.5).fillRect(px + 23, py + noise - 7, 2, 2);
           }
         }
       }
@@ -244,7 +242,7 @@ export function mountMaze(
     private drawMarker(x: number, y: number, color: number): void {
       const g = this.tokens;
       g.fillStyle(color, 0.16).fillRect(x - 15, y - 15, 30, 30);
-      g.fillStyle(0x141c13, 0.75).fillRect(x - 11, y - 8, 24, 22);
+      g.fillStyle(0x0b1a2c, 0.75).fillRect(x - 11, y - 8, 24, 22);
       g.fillStyle(color).fillRect(x - 9, y - 11, 18, 22).fillRect(x - 11, y - 9, 22, 18);
       g.fillStyle(0xffffff, 0.36).fillRect(x - 8, y - 10, 16, 2);
     }
@@ -255,13 +253,13 @@ export function mountMaze(
         const x = Math.round(enemy.x * TILE + HALF);
         const y = Math.round(enemy.y * TILE + HALF);
         const { color, size } = MONSTER_STYLE[enemy.kind];
-        if (enemy.slowed) g.lineStyle(2, 0x77ccff, 0.9).strokeCircle(x, y, size + 5);
-        g.fillStyle(0x14131b, 0.72).fillRect(x - size, y + 3, size * 2, 6);
+        if (enemy.slowed) g.lineStyle(2, 0xbfe6ff, 0.9).strokeCircle(x, y, size + 5);
+        g.fillStyle(0x0b1a2c, 0.6).fillRect(x - size, y + 3, size * 2, 6);
         g.fillStyle(color).fillRect(x - size, y - 6, size * 2, 11).fillRect(x - size + 3, y - 8, size * 2 - 6, 3);
-        g.fillStyle(0x2b223c).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
-        g.fillStyle(0x171b16).fillRect(x - size - 1, y - 13, size * 2 + 2, 4);
+        g.fillStyle(0x13263f).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
+        g.fillStyle(0x0b1a2c).fillRect(x - size - 1, y - 13, size * 2 + 2, 4);
         const hpWidth = Math.ceil(size * 2 * enemy.hp / MONSTERS[enemy.kind].hp);
-        g.fillStyle(0xe0f898).fillRect(x - size, y - 12, hpWidth, 2);
+        g.fillStyle(0xf4f7fa).fillRect(x - size, y - 12, hpWidth, 2);
         // A respawned monster blinks white for a moment to show it starts over.
         const flash = this.flashes.get(enemy.id);
         if (flash !== undefined) {
@@ -277,7 +275,7 @@ export function mountMaze(
       for (const effect of this.outcomes) {
         const x = effect.point.x * TILE + HALF, y = effect.point.y * TILE + HALF;
         if (effect.kind === 'exit') {
-          g.lineStyle(3, 0xff6655, (effect.expiresAt - this.elapsedTicks) / EXIT_TICKS).strokeRect(x - 14, y - 14, 28, 28);
+          g.lineStyle(3, 0xff6b5e, (effect.expiresAt - this.elapsedTicks) / EXIT_TICKS).strokeRect(x - 14, y - 14, 28, 28);
         } else {
           const t = 1 - (effect.expiresAt - this.elapsedTicks) / KILL_TICKS;
           g.lineStyle(1.5, KILL_COLOR, 0.7 * (1 - t)).strokeCircle(x, y, 5 + 8 * t);
@@ -315,13 +313,13 @@ export function mountMaze(
         const structure = world.structureAt(settings.hover);
         if (!structure || settings.hover === selected) return;
         if (structure.type === 'tower') this.drawRange(x, y, structure.kind, TOWER_COLORS[structure.kind], 0.5);
-        g.lineStyle(2, 0xf4f1e6, 0.75).strokeRect(x - 14, y - 14, 28, 28);
+        g.lineStyle(2, 0xf4f7fa, 0.75).strokeRect(x - 14, y - 14, 28, 28);
         return;
       }
       if (tool === 'move') {
         const valid = world.previewMove(selected!, settings.hover) === 'ok';
         const moving = world.towerAt(selected!);
-        const color = valid ? moving ? TOWER_COLORS[moving] : 0xe0f898 : 0xff977e;
+        const color = valid ? moving ? TOWER_COLORS[moving] : 0xf4f7fa : 0xff6b5e;
         if (moving) this.drawRange(x, y, moving, color, 0.72);
         g.fillStyle(color, 0.16).fillRect(x - 14, y - 14, 28, 28);
         g.lineStyle(2, color, 1).strokeRect(x - 14, y - 14, 28, 28);
@@ -333,9 +331,9 @@ export function mountMaze(
       const valid = world.preview(mode, settings.hover, selectedTower) === 'ok';
       const existingTower = mode === 'break-rock' ? undefined : world.towerAt(settings.hover);
       const tower = existingTower ?? selectedTower;
-      if (tower) this.drawRange(x, y, tower, existingTower || valid ? TOWER_COLORS[tower] : 0xff977e, 0.72);
-      const color = !valid && !existingTower ? 0xff977e
-        : mode !== 'place' ? 0xffc287 : tower ? TOWER_COLORS[tower] : 0xe0f898;
+      if (tower) this.drawRange(x, y, tower, existingTower || valid ? TOWER_COLORS[tower] : 0xff6b5e, 0.72);
+      const color = !valid && !existingTower ? 0xff6b5e
+        : mode !== 'place' ? 0xffb547 : tower ? TOWER_COLORS[tower] : 0xf4f7fa;
       g.fillStyle(color, 0.16).fillRect(x - 14, y - 14, 28, 28);
       g.lineStyle(2, color, 1).strokeRect(x - 14, y - 14, 28, 28);
     }
@@ -363,8 +361,7 @@ export function mountMaze(
       const stats = world.stats();
       if (stats.phase !== this.stats.phase || stats.damage !== this.stats.damage || stats.lives !== this.stats.lives || stats.gold !== this.stats.gold || stats.wave !== this.stats.wave ||
           stats.active !== this.stats.active || stats.waiting !== this.stats.waiting ||
-          stats.killed !== this.stats.killed || stats.finished !== this.stats.finished || stats.waveTally !== this.stats.waveTally ||
-          stats.segmentsReached.some((value, i) => value !== this.stats.segmentsReached[i])) {
+          stats.killed !== this.stats.killed || stats.finished !== this.stats.finished || stats.waveTally !== this.stats.waveTally) {
         this.stats = stats;
         onStats(stats);
       }
@@ -376,7 +373,7 @@ export function mountMaze(
     parent,
     width: map.width * TILE,
     height: map.height * TILE,
-    backgroundColor: '#20281e',
+    backgroundColor: '#2a4b76',
     pixelArt: true,
     banner: false,
     audio: { noAudio: true },
@@ -387,9 +384,9 @@ export function mountMaze(
 
 function drawTower(g: Phaser.GameObjects.Graphics, x: number, y: number, kind: TowerKind): void {
   const color = TOWER_COLORS[kind];
-  g.fillStyle(0x1b2219).fillRect(x - 13, y - 11, 26, 25);
-  g.fillStyle(0x565d54).fillRect(x - 11, y - 9, 22, 20);
-  g.fillStyle(0x353b35).fillRect(x - 9, y - 7, 18, 16);
+  g.fillStyle(0x0b1a2c, 0.8).fillRect(x - 13, y - 11, 26, 25);
+  g.fillStyle(0x8fa9c9).fillRect(x - 11, y - 9, 22, 20);
+  g.fillStyle(0x173052).fillRect(x - 9, y - 7, 18, 16);
   g.fillStyle(color).fillRect(x - 7, y - 4, 14, 10);
   if (kind === 'dual') {
     g.fillRect(x - 6, y - 12, 4, 9).fillRect(x + 2, y - 12, 4, 9);
@@ -402,26 +399,27 @@ function drawTower(g: Phaser.GameObjects.Graphics, x: number, y: number, kind: T
 
 /** Upgrade pips along the tower's base: damage on the left, speed on the right, up to four each. */
 function drawLevels(g: Phaser.GameObjects.Graphics, x: number, y: number, damage: number, speed: number): void {
-  for (let i = 0; i < Math.min(damage, 4); i++) g.fillStyle(0xffb46b).fillRect(x + 4 + i * 3, y + 28, 2, 2);
-  for (let i = 0; i < Math.min(speed, 4); i++) g.fillStyle(0x8de1f1).fillRect(x + 26 - i * 3, y + 28, 2, 2);
+  for (let i = 0; i < Math.min(damage, 4); i++) g.fillStyle(0xffb547).fillRect(x + 4 + i * 3, y + 28, 2, 2);
+  for (let i = 0; i < Math.min(speed, 4); i++) g.fillStyle(0x7fe0d0).fillRect(x + 26 - i * 3, y + 28, 2, 2);
 }
 
-function drawRock(g: Phaser.GameObjects.Graphics, x: number, y: number, variant: boolean): void {
-  g.fillStyle(0x1a211a, 0.85).fillRect(x + 4, y + 19, 23, 7);
-  g.fillStyle(variant ? 0x697367 : 0x59665c);
-  g.beginPath().moveTo(x + 3, y + 19).lineTo(x + 5, y + 10).lineTo(x + 11, y + 6)
-    .lineTo(x + 19, y + 7).lineTo(x + 24, y + 13).lineTo(x + 25, y + 22)
-    .lineTo(x + 19, y + 25).lineTo(x + 8, y + 24).closePath().fillPath();
-  g.fillStyle(0x798477, 0.83).fillRect(x + 8, y + 11, 10, 3).fillRect(x + 11, y + 8, 8, 3);
-  g.fillStyle(0x454f46).fillRect(x + 17, y + 17, 6, 5).fillRect(x + 8, y + 20, 10, 3);
-  g.fillStyle(0x4b574b).fillRect(x + 3, y + 25, 4, 3);
+/** Rocks read as hatched, pre-existing ground on the plan, with a chalk outline. */
+function drawRock(g: Phaser.GameObjects.Graphics, x: number, y: number, noise: number): void {
+  g.fillStyle(0x15304f).fillRect(x + 1, y + 1, TILE - 1, TILE - 1);
+  g.lineStyle(1, 0x4f6f98, 0.9);
+  const offset = noise % 6;
+  for (let k = offset; k < TILE * 2; k += 6) {
+    const a = Math.min(k, TILE - 1), b = Math.max(0, k - TILE + 1);
+    g.lineBetween(x + 1 + b, y + a, x + a, y + 1 + b);
+  }
+  g.lineStyle(1, 0x8fa9c9, 0.85).strokeRect(x + 3.5, y + 3.5, TILE - 6, TILE - 6);
 }
 
+/** Walls are drawn as solid chalk blocks, the "poché" of an architectural plan. */
 function drawWall(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-  g.fillStyle(0x1b2219).fillRect(x + 3, y + 4, 27, 26);
-  g.fillStyle(0x896447).fillRect(x + 4, y + 4, 24, 23);
-  g.fillStyle(0xd5a16e).fillRect(x + 4, y + 4, 24, 4);
-  g.fillStyle(0xbc8a5e).fillRect(x + 5, y + 9, 10, 6).fillRect(x + 17, y + 9, 10, 6);
-  g.fillRect(x + 5, y + 17, 5, 5).fillRect(x + 12, y + 17, 10, 5).fillRect(x + 24, y + 17, 3, 5);
-  g.fillStyle(0x674a35).fillRect(x + 4, y + 23, 24, 4);
+  g.fillStyle(0x0b1a2c, 0.7).fillRect(x + 3, y + 5, 28, 27);
+  g.fillStyle(0xdce5f0).fillRect(x + 2, y + 2, 28, 28);
+  g.fillStyle(0xffffff).fillRect(x + 2, y + 2, 28, 3);
+  g.lineStyle(1, 0xb7c6d9, 1);
+  g.lineBetween(x + 2, y + 16, x + 30, y + 16).lineBetween(x + 16, y + 5, x + 16, y + 16).lineBetween(x + 9, y + 16, x + 9, y + 30).lineBetween(x + 23, y + 16, x + 23, y + 30);
 }

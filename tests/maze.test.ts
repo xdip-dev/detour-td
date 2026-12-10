@@ -76,7 +76,6 @@ describe('ordered checkpoint simulation', () => {
     step(world, 22);
     expect(world.enemyViews()[0]).toMatchObject({ id: 0, nextCheckpoint: 0 });
     expect(world.enemyViews()[0].x).toBeGreaterThan(2);
-    expect(world.stats().segmentsReached).toEqual([0, 0, 0, 0]);
 
     // Once 1 and 2 are reached, passing the exit again still does not finish.
     step(world, 39);
@@ -86,7 +85,6 @@ describe('ordered checkpoint simulation', () => {
 
     toFinish(world);
     expect(world.stats().finished).toBe(WAVES[0].groups[0].count);
-    expect(world.stats().segmentsReached).toEqual(Array(4).fill(WAVES[0].groups[0].count));
   });
 
   it('refuses to close the only valid path or build on a waypoint or natural rock', () => {
