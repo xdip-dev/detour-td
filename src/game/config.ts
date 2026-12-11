@@ -5,12 +5,14 @@ export const MAP_CHECKPOINTS = { minCount: 3, maxCount: 6, minDistance: 3 } as c
 
 // A kill returns the monster's lives and it respawns in place; an exit costs the same lives.
 // Monsters without an explicit `lives` value are worth `defaultMonsterLives`.
-export const GAME = { startingLives: 20, defaultMonsterLives: 1 } as const;
+// Each respawn multiplies the monster's maximum health by `respawnHpGrowth`, so farming
+// the same monster for lives gets harder every time.
+export const GAME = { startingLives: 20, defaultMonsterLives: 1, respawnHpGrowth: 1.4 } as const;
 
 export const SIMULATION = { tickRate: 30 } as const;
 
 export const ECONOMY = {
-  startingGold: 50,
+  startingGold: 30,
   waveReward: 25,
   towerCost: 10,
   // Selling returns the full base price; upgrades are never refunded.

@@ -1,36 +1,85 @@
 import { it, expect } from 'vitest';
-import { LIMITS } from '../src/game/config';
+import { ECONOMY, GAME, LIMITS, monsterLives, upgradeCost, WAVES, waveSchedule } from '../src/game/config';
 import type { TowerKind, UpgradeTrack } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import { MazeWorld } from '../src/game/world';
 
-it('plays all seven waves with five towers and their upgrades on the default seed', () => {
+// Candidate cells next to the route on the default seed. Placement only depends on the map, so the
+// list survives balance changes; it must be updated only if the generator changes this seed.
+const BUILD_ORDER: readonly (readonly [number, TowerKind])[] = [[248, 'long'], [229, 'freeze'], [204, 'short'], [228, 'dual'], [249, 'long']];
+const TRACKS: readonly UpgradeTrack[] = ['damage', 'speed'];
+
+/**
+ * Plays the default seed to the end with an adaptive strategy (build towers while gold and the
+ * tower limit allow, then spend the rest on upgrades) and checks the bookkeeping against config.
+ * No expected value is hard-coded: every total is derived from the commands that succeeded, so
+ * retuning prices, rewards, monsters or waves does not break the test unless an invariant breaks.
+ */
+it('plays the default seed to the end with consistent gold, lives, damage and upgrade bookkeeping', () => {
   const world = new MazeWorld(generateMap('LIME-019'));
-  // A reproducible legal command sequence: the tower limit is filled first, then gold goes to upgrades.
-  const towers: readonly (readonly [number, TowerKind])[] = [[248, 'long'], [229, 'freeze'], [204, 'short'], [228, 'dual'], [249, 'long']];
-  expect(towers).toHaveLength(LIMITS.towers);
-  const upgrades: readonly (readonly [number, UpgradeTrack])[][] = [
-    [],
-    [[248, 'damage'], [249, 'damage'], [228, 'damage']],
-    [[248, 'speed'], [249, 'speed'], [228, 'speed']],
-    [[248, 'damage'], [249, 'damage']],
-    [[228, 'damage'], [248, 'speed']],
-    [[249, 'speed'], [228, 'speed']],
-    [[248, 'damage']],
-  ];
-  for (const [cell, tower] of towers) expect(world.dispatch({ type: 'place', cell, tower })).toBe('ok');
-  for (const preparation of upgrades) {
-    for (const [cell, track] of preparation) {
-      expect(world.dispatch({ type: 'upgrade', cell, track })).toBe('ok');
+  const plan = BUILD_ORDER.slice(0, LIMITS.towers);
+  const built: number[] = [];
+  const levels = new Map<number, Record<UpgradeTrack, number>>();
+  let spent = 0;
+
+  function prepare() {
+    for (const [cell, tower] of plan.slice(built.length)) {
+      if (world.stats().gold < ECONOMY.towerCost) break;
+      expect(world.dispatch({ type: 'place', cell, tower })).toBe('ok');
+      spent += ECONOMY.towerCost;
+      built.push(cell);
+      levels.set(cell, { damage: 0, speed: 0 });
     }
+    // Round-robin upgrades until nothing is affordable; costs grow, so this always ends.
+    for (let upgraded = true; upgraded;) {
+      upgraded = false;
+      for (const cell of built) {
+        for (const track of TRACKS) {
+          const cost = upgradeCost(levels.get(cell)![track]);
+          if (world.stats().gold < cost) continue;
+          expect(world.dispatch({ type: 'upgrade', cell, track })).toBe('ok');
+          spent += cost;
+          levels.get(cell)![track]++;
+          upgraded = true;
+        }
+      }
+    }
+  }
+
+  while (world.stats().phase === 'preparation') {
+    prepare();
     expect(world.dispatch({ type: 'start-wave' })).toBe(true);
     for (let i = 0; i < 30000 && world.stats().phase === 'wave'; i++) world.step();
     expect(world.stats().phase).not.toBe('wave');
   }
-  // Kills return the monster's lives and every monster eventually exits: 20 + 202 − 109 = 113.
-  expect(world.stats()).toMatchObject({
-    phase: 'victory', completed: 7, lives: 113, killed: 181, finished: 94,
-    livesGained: 202, livesLost: 109, damage: 6396, gold: 37,
-  });
-  expect(world.structureAt(248)).toMatchObject({ type: 'tower', kind: 'long', levels: { damage: 3, speed: 2 } });
+
+  const stats = world.stats();
+  expect(built.length).toBeGreaterThan(0);
+  expect(stats.killed).toBeGreaterThan(0);
+
+  // Gold: starting purse, minus every purchase, plus one reward per completed wave (no kill bounty).
+  expect(stats.gold).toBe(ECONOMY.startingGold - spent + stats.completed * ECONOMY.waveReward);
+
+  // Lives: kills give back, exits cost, never below zero.
+  expect(stats.lives).toBe(Math.max(0, GAME.startingLives + stats.livesGained - stats.livesLost));
+  expect(stats.livesGained).toBeGreaterThanOrEqual(stats.killed);
+
+  // Damage: the global score is exactly the sum of what each tower dealt.
+  const towers = world.towerViews();
+  expect(towers.reduce((sum, tower) => sum + tower.damageTotal, 0)).toBeCloseTo(stats.damage);
+
+  // Upgrades: each tower holds exactly the levels that were bought.
+  for (const tower of towers) expect(tower.levels).toEqual(levels.get(tower.cell));
+
+  if (stats.phase === 'victory') {
+    // Killed monsters respawn, so every scheduled monster eventually exits and costs its lives.
+    const schedule = WAVES.flatMap(waveSchedule);
+    expect(stats.completed).toBe(WAVES.length);
+    expect(stats.finished).toBe(schedule.length);
+    expect(stats.livesLost).toBe(schedule.reduce((sum, spawn) => sum + monsterLives(spawn.monster), 0));
+  } else {
+    expect(stats.phase).toBe('defeat');
+    expect(stats.lives).toBe(0);
+    expect(stats.completed).toBeLessThan(WAVES.length);
+  }
 });

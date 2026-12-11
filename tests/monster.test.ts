@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MONSTERS, monsterLives, SIMULATION, TOWERS } from '../src/game/config';
+import { GAME, MONSTERS, monsterLives, SIMULATION, TOWERS } from '../src/game/config';
 import type { MonsterKind } from '../src/game/config';
-import { createMonster } from '../src/game/monster';
+import { createMonster, respawnHp } from '../src/game/monster';
 
 const ID = 0;
 const CELL = 0;
@@ -48,10 +48,24 @@ describe('Monster', () => {
     expect(victim.slowedUntil).toBe(0);
   });
 
-  it('resets to full health and unslowed, keeping its place', () => {
+  it('respawns at a higher full health and unslowed, keeping its place', () => {
     const target = monster();
     target.takeDamage({ damage: DAMAGE, slowedUntil: SLOW_UNTIL });
-    target.reset();
-    expect(target).toMatchObject({ hp: MONSTERS[KIND].hp, slowedUntil: 0, cell: CELL, previous: ORIGIN });
+    target.respawn();
+    const grown = Math.ceil(MONSTERS[KIND].hp * GAME.respawnHpGrowth);
+    expect(grown).toBeGreaterThan(MONSTERS[KIND].hp);
+    expect(target).toMatchObject({ hp: grown, maxHp: grown, deaths: 1, slowedUntil: 0, cell: CELL, previous: ORIGIN });
+  });
+
+  it('grows its health at every respawn without changing its kind stats', () => {
+    const target = monster();
+    let previous = target.maxHp;
+    for (let deaths = 1; deaths <= 5; deaths++) {
+      target.respawn();
+      expect(target.maxHp).toBe(respawnHp(MONSTERS[KIND].hp, deaths));
+      expect(target.maxHp).toBeGreaterThan(previous);
+      previous = target.maxHp;
+    }
+    expect(target.stats.hp).toBe(MONSTERS[KIND].hp);
   });
 });

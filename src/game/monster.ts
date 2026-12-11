@@ -1,4 +1,4 @@
-import { MONSTERS, monsterLives } from './config';
+import { GAME, MONSTERS, monsterLives } from './config';
 import type { MonsterKind } from './config';
 import type { Point } from './grid';
 
@@ -34,6 +34,10 @@ export function monsterStats(kind: MonsterKind): MonsterStats {
  */
 export class Monster {
   hp: number;
+  /** Health it starts each life with; grows at every respawn. */
+  maxHp: number;
+  /** Times it was killed and came back. */
+  deaths = 0;
   slowedUntil = 0;
   cell: number;
   nextCell?: number;
@@ -43,6 +47,7 @@ export class Monster {
 
   constructor(readonly id: number, readonly kind: MonsterKind, readonly stats: MonsterStats, cell: number, position: Point) {
     this.hp = stats.hp;
+    this.maxHp = stats.hp;
     this.cell = cell;
     this.previous = position;
   }
@@ -55,11 +60,18 @@ export class Monster {
     return { dealt, killed };
   }
 
-  /** Back to full health and unslowed, keeping its place and course. */
-  reset(): void {
-    this.hp = this.stats.hp;
+  /** Back stronger after a kill: unslowed, keeping its place and course, at a higher full health. */
+  respawn(): void {
+    this.deaths++;
+    this.maxHp = respawnHp(this.stats.hp, this.deaths);
+    this.hp = this.maxHp;
     this.slowedUntil = 0;
   }
+}
+
+/** Full health after `deaths` respawns: ceil(base × growth^deaths). */
+export function respawnHp(baseHp: number, deaths: number): number {
+  return Math.ceil(baseHp * GAME.respawnHpGrowth ** deaths);
 }
 
 export function createMonster(id: number, kind: MonsterKind, cell: number, position: Point): Monster {

@@ -10,6 +10,7 @@ const paths = {
   pause: 'M9 5H6v14h3zm9 0h-3v14h3z',
   restart: 'M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.2 7',
   arrow: 'M4 12h15m-6-6 6 6-6 6',
+  table: 'M4 5h16v14H4zM4 10h16M4 15h16M10 10v9',
   chevron: 'm6 9 6 6 6-6',
   close: 'M6 6l12 12M18 6 6 18',
   hint:'M12 11v5m0-8h.01M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z',

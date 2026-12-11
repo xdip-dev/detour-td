@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ECONOMY, GENERATOR_VERSION, WAVES } from '../src/game/config';
+import { ECONOMY, GENERATOR_VERSION, TOWER_REFUND, WAVES } from '../src/game/config';
 import { cellAt } from '../src/game/grid';
 import type { MazeMap } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
@@ -18,6 +18,8 @@ vi.mock('../src/game/config', async (importOriginal) => {
   };
   return {
     ...config,
+    // Enough lives for every scenario to run its waves without ending in defeat.
+    GAME: { ...config.GAME, startingLives: 100 },
     SIMULATION: { tickRate: 30 },
     ECONOMY: economy,
     TOWER_REFUND: config.calculateTowerRefund(economy.towerCost, economy.towerRefundRate),
@@ -113,11 +115,14 @@ describe('construction economy', () => {
     const first = cellAt(combatMap, 1, 1);
     const second = cellAt(combatMap, 2, 1);
     const third = cellAt(combatMap, 3, 1);
-    expect(world.stats().gold).toBe(20);
+    const start = ECONOMY.startingGold;
+    // Scenario set by the mocked config: the purse buys exactly two towers and nothing else.
+    expect(start).toBe(2 * ECONOMY.towerCost);
+    expect(world.stats().gold).toBe(start);
     expect(world.preview('place', first, 'short')).toBe('ok');
-    expect(world.stats().gold).toBe(20);
+    expect(world.stats().gold).toBe(start);
     expect(world.dispatch({ type: 'place', cell: first, tower: 'short' })).toBe('ok');
-    expect(world.stats().gold).toBe(10);
+    expect(world.stats().gold).toBe(start - ECONOMY.towerCost);
     expect(world.dispatch({ type: 'place', cell: first, tower: 'dual' })).toBe('occupied');
     expect(world.dispatch({ type: 'place', cell: second, tower: 'dual' })).toBe('ok');
     expect(world.stats().gold).toBe(0);
@@ -127,7 +132,8 @@ describe('construction economy', () => {
     expect(world.obstacles).toEqual(new Set([first, second]));
     expect(world.dispatch({ type: 'remove', cell: first })).toBe('ok');
     expect(world.dispatch({ type: 'remove', cell: first })).toBe('empty');
-    expect(world.stats().gold).toBe(8);
+    expect(TOWER_REFUND).toBe(Math.ceil(ECONOMY.towerCost * ECONOMY.towerRefundRate));
+    expect(world.stats().gold).toBe(TOWER_REFUND);
   });
 
   it('refunds walls and charges the dedicated skill to break rocks', () => {
@@ -139,31 +145,35 @@ describe('construction economy', () => {
     expect(world.preview('remove', rock)).toBe('terrain');
     expect(world.dispatch({ type: 'remove', cell: rock })).toBe('terrain');
     expect(world.map.terrain.has(rock)).toBe(true);
-    expect(world.stats().gold).toBe(20);
+    const start = ECONOMY.startingGold;
+    // Scenario set by the mocked config: the rock costs the whole purse, so one wall makes it unaffordable.
+    expect(start - ECONOMY.wallCost).toBeLessThan(ECONOMY.rockRemovalCost);
+    expect(start).toBeGreaterThanOrEqual(ECONOMY.rockRemovalCost);
+    expect(world.stats().gold).toBe(start);
 
     expect(world.dispatch({ type: 'place', cell: wall })).toBe('ok');
-    expect(world.stats().gold).toBe(19);
+    expect(world.stats().gold).toBe(start - ECONOMY.wallCost);
     expect(world.dispatch({ type: 'break-rock', cell: wall })).toBe('no-rock');
     expect(world.preview('break-rock', rock)).toBe('gold');
     expect(world.dispatch({ type: 'break-rock', cell: rock })).toBe('gold');
     expect(world.map.terrain.has(rock)).toBe(true);
     expect(world.navigation.distance).toBe(original.distance);
-    expect(world.stats().gold).toBe(19);
+    expect(world.stats().gold).toBe(start - ECONOMY.wallCost);
 
     expect(world.dispatch({ type: 'remove', cell: wall })).toBe('ok');
     expect(world.obstacles.has(wall)).toBe(false);
     expect(world.dispatch({ type: 'remove', cell: wall })).toBe('empty');
-    expect(world.stats().gold).toBe(20);
+    expect(world.stats().gold).toBe(start - ECONOMY.wallCost + ECONOMY.wallRefund);
 
     expect(world.preview('break-rock', rock)).toBe('ok');
     expect(world.map.terrain.has(rock)).toBe(true);
-    expect(world.stats().gold).toBe(20);
+    expect(world.stats().gold).toBe(start - ECONOMY.wallCost + ECONOMY.wallRefund);
     expect(world.dispatch({ type: 'break-rock', cell: rock })).toBe('ok');
     expect(world.map.terrain.has(rock)).toBe(false);
     expect(world.navigation.distance).toBe(original.distance - 2);
     expect(world.navigation.routes[0]).toContain(rock);
     expect(world.dispatch({ type: 'break-rock', cell: rock })).toBe('no-rock');
-    expect(world.stats().gold).toBe(0);
+    expect(world.stats().gold).toBe(start - ECONOMY.wallCost + ECONOMY.wallRefund - ECONOMY.rockRemovalCost);
     expect(new MazeWorld(map).map.terrain.has(rock)).toBe(true);
   });
 });

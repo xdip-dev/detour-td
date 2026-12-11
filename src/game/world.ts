@@ -24,6 +24,7 @@ export interface EnemyView extends Point {
   id: number;
   kind: MonsterKind;
   hp: number;
+  maxHp: number;
   slowed: boolean;
   nextCheckpoint: number;
 }
@@ -144,6 +145,11 @@ export class MazeWorld {
     return this.placed.has(cell) ? { type: 'wall' } : undefined;
   }
 
+  /** Every tower with its cell, in build order. */
+  towerViews(): ({ readonly cell: number } & TowerView)[] {
+    return [...this.towers].map(([cell, tower]) => ({ cell, ...this.view(tower) }));
+  }
+
   get structureCounts(): { readonly walls: number; readonly towers: number } {
     return { walls: this.placed.size - this.towers.size, towers: this.towers.size };
   }
@@ -260,6 +266,7 @@ export class MazeWorld {
         id: enemy.id,
         kind: enemy.kind,
         hp: enemy.hp,
+        maxHp: enemy.maxHp,
         slowed: this.tick < enemy.slowedUntil,
         x: enemy.previous.x + (current.x - enemy.previous.x) * alpha,
         y: enemy.previous.y + (current.y - enemy.previous.y) * alpha,
@@ -341,9 +348,9 @@ export class MazeWorld {
     return shots;
   }
 
-  /** Overkill is lost: the monster comes back at full health, unslowed, on the same cell and course. */
+  /** Overkill is lost: the monster comes back stronger, unslowed, on the same cell and course. */
   private onKill(enemy: Monster, position: Point): void {
-    enemy.reset();
+    enemy.respawn();
     this.killed++;
     const gained = enemy.stats.lives;
     this.lives += gained;

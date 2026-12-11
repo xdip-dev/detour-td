@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { MONSTERS, SIMULATION, TOWERS } from '../game/config';
+import { SIMULATION, TOWERS } from '../game/config';
 import type { MonsterKind, TowerKind } from '../game/config';
 import { cellPoint, itinerary } from '../game/grid';
 import type { Point } from '../game/grid';
@@ -258,7 +258,7 @@ export function mountMaze(
         g.fillStyle(color).fillRect(x - size, y - 6, size * 2, 11).fillRect(x - size + 3, y - 8, size * 2 - 6, 3);
         g.fillStyle(0x13263f).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
         g.fillStyle(0x0b1a2c).fillRect(x - size - 1, y - 13, size * 2 + 2, 4);
-        const hpWidth = Math.ceil(size * 2 * enemy.hp / MONSTERS[enemy.kind].hp);
+        const hpWidth = Math.ceil(size * 2 * enemy.hp / enemy.maxHp);
         g.fillStyle(0xf4f7fa).fillRect(x - size, y - 12, hpWidth, 2);
         // A respawned monster blinks white for a moment to show it starts over.
         const flash = this.flashes.get(enemy.id);

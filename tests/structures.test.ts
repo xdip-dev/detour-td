@@ -14,12 +14,13 @@ function rich(world: MazeWorld) { state(world).gold = 10_000; return world; }
 
 describe('selling', () => {
   it('refunds the full base price of a tower but none of its upgrades', () => {
-    const world = new MazeWorld(map());
+    const world = rich(new MazeWorld(map()));
+    const start = world.stats().gold;
     expect(world.dispatch({ type: 'place', cell: 160, tower: 'long' })).toBe('ok');
-    expect(world.stats().gold).toBe(ECONOMY.startingGold - ECONOMY.towerCost);
+    expect(world.stats().gold).toBe(start - ECONOMY.towerCost);
     expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' })).toBe('ok');
     expect(world.dispatch({ type: 'remove', cell: 160 })).toBe('ok');
-    expect(world.stats().gold).toBe(ECONOMY.startingGold - upgradeCost(0));
+    expect(world.stats().gold).toBe(start - upgradeCost(0));
   });
 });
 
@@ -47,7 +48,7 @@ describe('structure limits', () => {
 
 describe('moving', () => {
   it('moves a tower for free, keeping its upgrades and cooldown', () => {
-    const world = new MazeWorld(map());
+    const world = rich(new MazeWorld(map()));
     world.dispatch({ type: 'place', cell: 160, tower: 'long' });
     world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' });
     state(world).towers.get(160)!.readyAt = 7;
@@ -64,8 +65,8 @@ describe('moving', () => {
   });
 
   it('moves a wall and refuses illegal destinations', () => {
-    const world = new MazeWorld(map());
-    for (const cell of [85, 165, 100, 101]) world.dispatch({ type: 'place', cell });
+    const world = rich(new MazeWorld(map()));
+    for (const cell of [85, 165, 100, 101]) expect(world.dispatch({ type: 'place', cell })).toBe('ok');
     expect(world.structureAt(100)).toEqual({ type: 'wall' });
     // Column 5 would be fully blocked once the wall is on row 0.
     expect(world.dispatch({ type: 'move', from: 100, to: 5 })).toBe('route');
@@ -82,8 +83,8 @@ describe('moving', () => {
   });
 
   it('is only allowed in preparation', () => {
-    const world = new MazeWorld(map());
-    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    const world = rich(new MazeWorld(map()));
+    expect(world.dispatch({ type: 'place', cell: 160, tower: 'long' })).toBe('ok');
     world.dispatch({ type: 'start-wave' });
     expect(world.previewMove(160, 161)).toBe('locked');
     expect(world.dispatch({ type: 'move', from: 160, to: 161 })).toBe('locked');
@@ -93,18 +94,23 @@ describe('moving', () => {
 
 describe('upgrades', () => {
   it('grows the cost exponentially per track, with independent tracks and no cap', () => {
-    expect([0, 1, 2, 3, 4].map(upgradeCost)).toEqual([8, 12, 18, 27, 41]);
-    const world = rich(new MazeWorld(map()));
+    const costs = [0, 1, 2, 3, 4].map(upgradeCost);
+    costs.forEach((cost, level) => expect(cost).toBe(Math.ceil(UPGRADES.baseCost * UPGRADES.costGrowth ** level)));
+    if (UPGRADES.costGrowth > 1) costs.slice(1).forEach((cost, k) => expect(cost).toBeGreaterThan(costs[k]));
+    const levels = 12;
+    const world = new MazeWorld(map());
+    // Exactly enough for the tower, twelve damage levels and one speed level.
+    state(world).gold = ECONOMY.towerCost + Array.from({ length: levels }, (_, level) => upgradeCost(level)).reduce((a, b) => a + b, 0) + upgradeCost(0);
     world.dispatch({ type: 'place', cell: 160, tower: 'dual' });
     let gold = world.stats().gold;
-    for (let level = 0; level < 12; level++) {
+    for (let level = 0; level < levels; level++) {
       expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' })).toBe('ok');
       gold -= upgradeCost(level);
       expect(world.stats().gold).toBe(gold);
     }
     expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' })).toBe('ok');
     expect(world.stats().gold).toBe(gold - upgradeCost(0));
-    expect(world.structureAt(160)).toMatchObject({ levels: { damage: 12, speed: 1 } });
+    expect(world.structureAt(160)).toMatchObject({ levels: { damage: levels, speed: 1 } });
   });
 
   it('applies to the effective stats used in combat', () => {
@@ -118,19 +124,19 @@ describe('upgrades', () => {
     });
     expect(towerStats(TOWERS.short, levels)).not.toHaveProperty('targets');
 
-    // A long tower at 3 shots/s reloads in 10 ticks; one speed level (3.6 shots/s) brings it to 9.
-    const world = new MazeWorld(map());
+    // One speed level shortens the reload of a real long tower to the upgraded rate, rounded up to whole ticks.
+    const world = rich(new MazeWorld(map()));
     world.dispatch({ type: 'place', cell: 81, tower: 'long' });
     world.dispatch({ type: 'upgrade', cell: 81, track: 'speed' });
     world.dispatch({ type: 'start-wave' });
     let fired = 0;
     for (let i = 0; i < 400 && fired === 0; i++) fired = world.step().length;
     expect(fired).toBe(1);
-    expect(state(world).towers.get(81)!.readyAt - state(world).tick).toBe(Math.ceil(SIMULATION.tickRate / 3.6));
+    expect(state(world).towers.get(81)!.readyAt - state(world).tick).toBe(Math.ceil(SIMULATION.tickRate / towerStats(TOWERS.long, { damage: 0, speed: 1 }).shotsPerSecond));
   });
 
   it('is the only change allowed during a wave and leaves the maze untouched', () => {
-    const world = new MazeWorld(map());
+    const world = rich(new MazeWorld(map()));
     world.dispatch({ type: 'place', cell: 160, tower: 'long' });
     world.dispatch({ type: 'place', cell: 161 });
     world.dispatch({ type: 'start-wave' });
@@ -148,12 +154,12 @@ describe('upgrades', () => {
   });
 
   it('refuses without enough gold, and once the run is over', () => {
-    const world = new MazeWorld(map());
-    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    const world = rich(new MazeWorld(map()));
+    expect(world.dispatch({ type: 'place', cell: 160, tower: 'long' })).toBe('ok');
     state(world).gold = upgradeCost(0) - 1;
     expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' })).toBe('gold');
     expect(world.structureAt(160)).toMatchObject({ levels: { damage: 0, speed: 0 } });
-    state(world).gold = 100;
+    state(world).gold = upgradeCost(0);
     for (const phase of ['victory', 'defeat']) {
       state(world).phase = phase;
       expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'speed' })).toBe('locked');
@@ -161,12 +167,13 @@ describe('upgrades', () => {
   });
 
   it('is cleared with the towers on restart', () => {
-    const world = new MazeWorld(map());
-    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
-    world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' });
+    const world = rich(new MazeWorld(map()));
+    expect(world.dispatch({ type: 'place', cell: 160, tower: 'long' })).toBe('ok');
+    expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' })).toBe('ok');
     world.dispatch({ type: 'restart-waves' });
     expect(world.structureAt(160)).toBeUndefined();
-    world.dispatch({ type: 'place', cell: 160, tower: 'long' });
+    rich(world);
+    expect(world.dispatch({ type: 'place', cell: 160, tower: 'long' })).toBe('ok');
     expect(world.structureAt(160)).toMatchObject({ levels: { damage: 0, speed: 0 } });
   });
 });

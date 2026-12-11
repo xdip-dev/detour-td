@@ -283,9 +283,11 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             <span className="hud-stat"><b>{stats.phase === 'preparation' ? Math.min(stats.wave + 1, WAVES.length) : stats.wave}</b>/{WAVES.length} vagues</span>
             {waveInProgress
               ? <span className="hud-stat"><b>{stats.active + stats.waiting}</b> restants</span>
-              : <span className="hud-stat"><b>{stats.damage}</b> dégâts</span>}
+              : nextWave && !ended && <span className="hud-stat"><b>{waveSchedule(nextWave).length}</b> à venir</span>}
           </div>
           <div className="wave-controls">
+            <StatsDialog world={world} wave={stats.wave} waveInProgress={waveInProgress}
+              onSelect={(cell) => { setSelected(cell); setMoving(false); }} />
             <WaveMenu stats={stats} waveInProgress={waveInProgress} />
             <div className="speed-controls" role="group" aria-label="Vitesse du combat">
               {SPEEDS.map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => setSpeed(value)}>×{value}</button>)}
@@ -296,7 +298,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             </button>
             <button type="button" className="primary launch" onClick={launchWave} disabled={locked || !nextWave}>
               <Icon name="play" size={16} />
-              {ended ? 'Partie terminée' : waveInProgress ? `Vague ${stats.wave} en cours` : nextWave ? `Lancer la vague ${stats.wave + 1}` : 'Vagues terminées'}
+              {ended ? 'Partie terminée' : waveInProgress ? 'Vague en cours' : nextWave ? `Lancer la vague ${stats.wave + 1}` : 'Vagues terminées'}
             </button>
           </div>
         </div>
@@ -412,7 +414,8 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   );
 }
 
-function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: boolean }) {
+/** A toggle panel that closes on Escape (before the board's own Escape handling) or a click outside. */
+function useDropdown() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -434,6 +437,99 @@ function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: 
       window.removeEventListener('keydown', onKey, true);
     };
   }, [open]);
+
+  return { open, setOpen, root };
+}
+
+function StatsDialog({ world, wave, waveInProgress, onSelect }: { world: MazeWorld; wave: number; waveInProgress: boolean; onSelect: (cell: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) element.showModal();
+    if (!open && element.open) element.close();
+  }, [open]);
+
+  const towers = world.towerViews().sort((a, b) => b.damageTotal - a.damageTotal || b.damageWave - a.damageWave);
+  const total = towers.reduce((sum, tower) => sum + tower.damageTotal, 0);
+  const waveTotal = towers.reduce((sum, tower) => sum + tower.damageWave, 0);
+  const waveLabel = wave === 0 ? 'Dernière vague' : waveInProgress ? `Vague ${wave} (en cours)` : `Vague ${wave}`;
+  const amount = (value: number) => format.format(Math.round(value));
+  const share = (value: number) => (total > 0 ? Math.round((value / total) * 100) : 0);
+
+  return (
+    <>
+      <button type="button" className="secondary wave-menu-toggle" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <Icon name="table" size={15} /> Stats
+      </button>
+      <dialog ref={dialog} className="stats-dialog" aria-labelledby="stats-title" onClose={() => setOpen(false)}
+        onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}
+        onClick={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+        {open && <div className="stats-body">
+          <header className="stats-head">
+            <h2 id="stats-title">Statistiques des tours</h2>
+            <button type="button" className="inspector-close" onClick={() => setOpen(false)} aria-label="Fermer les statistiques">
+              <Icon name="close" size={16} />
+            </button>
+          </header>
+          {towers.length === 0
+            ? <p className="panel-hint">Aucune tour posée. Choisissez-en une dans le menu Construction.</p>
+            : <div className="stats-scroll">
+              <table className="stats-table">
+                <caption className="sr-only">Dégâts utiles de chaque tour, de la plus efficace à la moins efficace</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Tour</th>
+                    <th scope="col">Case</th>
+                    <th scope="col" className="num">{waveLabel}</th>
+                    <th scope="col" className="num">Total</th>
+                    <th scope="col" className="share-col">Part du total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {towers.map((tower) => {
+                    const { x, y } = cellPoint(world.map, tower.cell);
+                    return (
+                      <tr key={tower.cell} className={`tower-${tower.kind}`}>
+                        <th scope="row">
+                          <button type="button" className="tower-row-select" onClick={() => { setOpen(false); onSelect(tower.cell); }}>
+                            <span className="tower-swatch" />{TOWER_LABELS[tower.kind]}
+                          </button>
+                        </th>
+                        <td className="cell-pos">{x + 1}, {y + 1}</td>
+                        <td className="num">{wave === 0 ? '—' : amount(tower.damageWave)}</td>
+                        <td className="num">{amount(tower.damageTotal)}</td>
+                        <td className="share-col">
+                          <div className="share-cell">
+                            <span className="share-bar" aria-hidden="true"><span style={{ width: `${share(tower.damageTotal)}%` }} /></span>
+                            <span className="share-value">{share(tower.damageTotal)} %</span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row" colSpan={2}>Toutes les tours</th>
+                    <td className="num">{wave === 0 ? '—' : amount(waveTotal)}</td>
+                    <td className="num">{amount(total)}</td>
+                    <td className="share-col" />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>}
+          <p className="stats-note">Dégâts utiles uniquement : les dégâts en trop sur un monstre éliminé ne comptent pas. Cliquez sur une tour pour l’afficher sur la carte.</p>
+        </div>}
+      </dialog>
+    </>
+  );
+}
+
+function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: boolean }) {
+  const { open, setOpen, root } = useDropdown();
 
   return (
     <div className="wave-menu" ref={root}>
