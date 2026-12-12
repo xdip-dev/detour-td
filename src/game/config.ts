@@ -32,7 +32,7 @@ export const TOWERS = {
   short: { damage: 3, range: 1.5, shotsPerSecond: 1.5 },
   freeze: { damage: 1, range: 3, targets: 1, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
   dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
-  long: { damage: 1, range: 5, targets: 1, shotsPerSecond: 3 },
+  long: { damage: 5, range: 5, targets: 1, shotsPerSecond: 1 },
 } as const;
 
 export type TowerKind = keyof typeof TOWERS;
@@ -72,12 +72,12 @@ export function towerStats(base: TowerStats, levels: TowerLevels): TowerStats {
 interface MonsterStats { readonly hp: number; readonly cellsPerSecond: number; readonly lives?: number }
 
 export const MONSTERS = {
-  heavy: { hp: 50, cellsPerSecond: 1.2 },
-  standard: { hp: 18, cellsPerSecond: 2 },
-  fast: { hp: 12, cellsPerSecond: 3.5 },
+  heavy: { hp: 65, cellsPerSecond: 1.2 },
+  standard: { hp: 25, cellsPerSecond: 2.2 },
+  fast: { hp: 16, cellsPerSecond: 3.7 },
   // Brute: double the heavy's HP at standard speed. Boss: ten times the heavy's HP at heavy speed.
-  brute: { hp: 100, cellsPerSecond: 2, lives: 3 },
-  boss: { hp: 500, cellsPerSecond: 1.2, lives: 10 },
+  brute: { hp: 120, cellsPerSecond: 2.2, lives: 3 },
+  boss: { hp: 600, cellsPerSecond: 1.3, lives: 10 },
 } as const satisfies Record<string, MonsterStats>;
 
 export type MonsterKind = keyof typeof MONSTERS;
@@ -107,12 +107,12 @@ export const WAVES: readonly Wave[] = [
   { groups: [{ monster: 'standard', count: 8, startTick: 0, intervalTicks: 36 }] },
   { groups: [{ monster: 'fast', count: 12, startTick: 0, intervalTicks: 24 }] },
   { groups: [{ monster: 'heavy', count: 10, startTick: 0, intervalTicks: 45 }] },
-  { groups: [{ monster: 'standard', count: 24, startTick: 0, intervalTicks: 9 }] },
+  { groups: [{ monster: 'standard', count: 20, startTick: 0, intervalTicks: 15 }] },
   { groups: [
     { monster: 'standard', count: 12, startTick: 0, intervalTicks: 36 },
     { monster: 'fast', count: 12, startTick: 12, intervalTicks: 36 },
     { monster: 'heavy', count: 12, startTick: 24, intervalTicks: 36 },
   ] },
-  { groups: [{ monster: 'brute', count: 3, startTick: 0, intervalTicks: 60 }] },
+  { groups: [{ monster: 'brute', count: 3, startTick: 0, intervalTicks: 90 }] },
   { groups: [{ monster: 'boss', count: 1, startTick: 0, intervalTicks: 0 }] },
 ];
