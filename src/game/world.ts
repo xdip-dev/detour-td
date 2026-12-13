@@ -1,5 +1,5 @@
 import { ECONOMY, GAME, LIMITS, waveSchedule, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
-import type { MonsterKind, Spawn, TowerKind, TowerLevels, UpgradeTrack } from './config';
+import type { ModifierId, Spawn, SpeciesId, TowerKind, TowerLevels, UpgradeTrack, Wave } from './config';
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
 import { createMonster } from './monster';
@@ -22,9 +22,12 @@ export type MazeCommand = EditCommand | WaveCommand;
 
 export interface EnemyView extends Point {
   id: number;
-  kind: MonsterKind;
+  species: SpeciesId;
+  /** Traits it carries, once each, whatever their power. */
+  modifiers: readonly ModifierId[];
   hp: number;
   maxHp: number;
+  armor: number;
   slowed: boolean;
   nextCheckpoint: number;
 }
@@ -118,7 +121,8 @@ export class MazeWorld {
   private livesLost = 0;
   private tally: WaveTally = EMPTY_TALLY;
 
-  constructor(map: MazeMap) {
+  /** Plays `waves` in order, the game's own by default; tests pass waves of their own. */
+  constructor(map: MazeMap, private readonly waves: readonly Wave[] = WAVES) {
     this.originalMap = map;
     this.currentMap = map;
     this.waypoints = itinerary(map);
@@ -188,7 +192,7 @@ export class MazeWorld {
   dispatch(command: MazeCommand): EditResult | boolean {
     if (command.type === 'restart-waves') { this.resetCombat(); return true; }
     if (command.type === 'start-wave') {
-      const wave = WAVES[this.wave];
+      const wave = this.waves[this.wave];
       if (!wave || this.phase !== 'preparation') return false;
       this.schedule = waveSchedule(wave);
       this.wave++;
@@ -254,7 +258,7 @@ export class MazeWorld {
     if (this.pending === 0 && this.enemies.length === 0) {
       this.gold += ECONOMY.waveReward;
       this.completed++;
-      this.phase = this.completed === WAVES.length ? 'victory' : 'preparation';
+      this.phase = this.completed === this.waves.length ? 'victory' : 'preparation';
     }
     return shots;
   }
@@ -264,9 +268,11 @@ export class MazeWorld {
       const current = this.position(enemy);
       return {
         id: enemy.id,
-        kind: enemy.kind,
+        species: enemy.species,
+        modifiers: enemy.modifiers,
         hp: enemy.hp,
         maxHp: enemy.maxHp,
+        armor: enemy.stats.armor,
         slowed: this.tick < enemy.slowedUntil,
         x: enemy.previous.x + (current.x - enemy.previous.x) * alpha,
         y: enemy.previous.y + (current.y - enemy.previous.y) * alpha,
@@ -305,7 +311,7 @@ export class MazeWorld {
 
   private spawnEnemy(): void {
     const spawn = this.schedule[this.schedule.length - this.pending];
-    this.enemies.push(createMonster(this.nextId++, spawn.monster, this.map.spawn, cellPoint(this.map, this.map.spawn)));
+    this.enemies.push(createMonster(this.nextId++, spawn, this.map.spawn, cellPoint(this.map, this.map.spawn)));
     this.pending--;
     this.nextSpawnAt = this.pending > 0 ? this.waveStartedAt + this.schedule[this.schedule.length - this.pending].tick : Infinity;
   }

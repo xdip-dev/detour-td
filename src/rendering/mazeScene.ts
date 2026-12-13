@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { SIMULATION, TOWERS } from '../game/config';
-import type { MonsterKind, TowerKind } from '../game/config';
+import type { SpeciesId, TowerKind } from '../game/config';
 import { cellPoint, itinerary } from '../game/grid';
 import type { Point } from '../game/grid';
 import type { CombatOutcome, EditTool, MazeWorld, RunStats, Shot } from '../game/world';
@@ -12,13 +12,17 @@ const TICK_MS = 1000 / SIMULATION.tickRate;
 const SEGMENT_COLORS = [0xf4f7fa, 0x9fe7d9, 0xffd48a, 0xf7b7c8];
 const MARKERS = { spawn: 0x7fe0d0, checkpoint: 0xf4f7fa, exit: 0xff6b5e };
 const TOWER_COLORS: Record<TowerKind, number> = { freeze: 0xbfe6ff, short: 0xff8a5c, dual: 0x7fe0d0, long: 0xc9b3ff };
-const MONSTER_STYLE: Record<MonsterKind, { color: number; size: number }> = {
+// Each species has its own body, and may wear its own crown. Overlays then show its
+// modifiers (elite), final stats (armor) and state (slow).
+const MONSTER_STYLE: Record<SpeciesId, { color: number; size: number; crown?: number }> = {
   heavy: { color: 0xb59cff, size: 10 },
   standard: { color: 0xffc27a, size: 8 },
   fast: { color: 0x9bf0a6, size: 6 },
+  tank: { color: 0x8fb3c9, size: 10 },
   brute: { color: 0xff8a8a, size: 11 },
-  boss: { color: 0xff4f6d, size: 14 },
+  boss: { color: 0xff4f6d, size: 14, crown: 0xffd166 },
 };
+const ELITE_CROWN = 0xc3ced9;
 const SHOT_TICKS = 8;
 // Kill marker: a small fading ring and a rising "+N" (about 0.4 s at ×1), distinct from shots, blasts and exits.
 const KILL_TICKS = 12;
@@ -252,14 +256,19 @@ export function mountMaze(
       for (const enemy of world.enemyViews(alpha)) {
         const x = Math.round(enemy.x * TILE + HALF);
         const y = Math.round(enemy.y * TILE + HALF);
-        const { color, size } = MONSTER_STYLE[enemy.kind];
+        const { color, size, crown } = MONSTER_STYLE[enemy.species];
         if (enemy.slowed) g.lineStyle(2, 0xbfe6ff, 0.9).strokeCircle(x, y, size + 5);
+        // Armored monsters wear a steel outline.
+        if (enemy.armor > 0) g.lineStyle(2, 0xd8dee6, 0.95).strokeRect(x - size - 2, y - 8, size * 2 + 4, 15);
         g.fillStyle(0x0b1a2c, 0.6).fillRect(x - size, y + 3, size * 2, 6);
         g.fillStyle(color).fillRect(x - size, y - 6, size * 2, 11).fillRect(x - size + 3, y - 8, size * 2 - 6, 3);
         g.fillStyle(0x13263f).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
         g.fillStyle(0x0b1a2c).fillRect(x - size - 1, y - 13, size * 2 + 2, 4);
         const hpWidth = Math.ceil(size * 2 * enemy.hp / enemy.maxHp);
         g.fillStyle(0xf4f7fa).fillRect(x - size, y - 12, hpWidth, 2);
+        // A crowned species (the boss's gold) keeps its own; elites otherwise wear silver.
+        const crownColor = crown ?? (enemy.modifiers.includes('elite') ? ELITE_CROWN : undefined);
+        if (crownColor !== undefined) drawCrown(g, x, y - 14, crownColor);
         // A respawned monster blinks white for a moment to show it starts over.
         const flash = this.flashes.get(enemy.id);
         if (flash !== undefined) {
@@ -380,6 +389,16 @@ export function mountMaze(
     input: { keyboard: false, mouse: false, touch: false, gamepad: false },
     scene: MazeScene,
   });
+}
+
+/** A three-point crown whose base sits just above `bottom`, outlined to read on any body. */
+function drawCrown(g: Phaser.GameObjects.Graphics, x: number, bottom: number, color: number): void {
+  g.fillStyle(0x0b1a2c, 0.85).fillRect(x - 6, bottom - 8, 13, 9);
+  g.fillStyle(color)
+    .fillRect(x - 5, bottom - 3, 11, 3)
+    .fillRect(x - 5, bottom - 6, 2, 3)
+    .fillRect(x - 1, bottom - 7, 3, 4)
+    .fillRect(x + 4, bottom - 6, 2, 3);
 }
 
 function drawTower(g: Phaser.GameObjects.Graphics, x: number, y: number, kind: TowerKind): void {

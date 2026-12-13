@@ -29,15 +29,15 @@ vi.mock('../src/game/config', async (importOriginal) => {
       dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
       long: { damage: 1, range: 8, targets: 1, shotsPerSecond: 3 },
     },
-    MONSTERS: {
-      heavy: { hp: 20, cellsPerSecond: 3 },
-      standard: { hp: 10, cellsPerSecond: 6 },
-      fast: { hp: 5, cellsPerSecond: 12 },
+    SPECIES: {
+      heavy: { archetype: 'walker', hp: 20, cellsPerSecond: 3 },
+      standard: { archetype: 'walker', hp: 10, cellsPerSecond: 6 },
+      fast: { archetype: 'walker', hp: 5, cellsPerSecond: 12 },
     },
     WAVES: [
-      { groups: [{ monster: 'heavy', count: 6, startTick: 0, intervalTicks: 20 }] },
-      { groups: [{ monster: 'standard', count: 10, startTick: 0, intervalTicks: 5 }] },
-      { groups: [{ monster: 'fast', count: 8, startTick: 0, intervalTicks: 25 }] },
+      { groups: [{ species: 'heavy', count: 6, startTick: 0, intervalTicks: 20 }] },
+      { groups: [{ species: 'standard', count: 10, startTick: 0, intervalTicks: 5 }] },
+      { groups: [{ species: 'fast', count: 8, startTick: 0, intervalTicks: 25 }] },
     ],
   };
 });

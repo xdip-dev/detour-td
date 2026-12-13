@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
-import { ECONOMY, GAME, LIMITS, monsterLives, upgradeCost, WAVES, waveSchedule } from '../src/game/config';
+import { ECONOMY, GAME, LIMITS, upgradeCost, WAVES, waveSchedule } from '../src/game/config';
+import { monsterStats } from '../src/game/monster';
 import type { TowerKind, UpgradeTrack } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import { MazeWorld } from '../src/game/world';
@@ -76,7 +77,7 @@ it('plays the default seed to the end with consistent gold, lives, damage and up
     const schedule = WAVES.flatMap(waveSchedule);
     expect(stats.completed).toBe(WAVES.length);
     expect(stats.finished).toBe(schedule.length);
-    expect(stats.livesLost).toBe(schedule.reduce((sum, spawn) => sum + monsterLives(spawn.monster), 0));
+    expect(stats.livesLost).toBe(schedule.reduce((sum, spawn) => sum + monsterStats(spawn).lives, 0));
   } else {
     expect(stats.phase).toBe('defeat');
     expect(stats.lives).toBe(0);

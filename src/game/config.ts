@@ -7,7 +7,7 @@ export const MAP_CHECKPOINTS = { minCount: 3, maxCount: 6, minDistance: 3 } as c
 // Monsters without an explicit `lives` value are worth `defaultMonsterLives`.
 // Each respawn multiplies the monster's maximum health by `respawnHpGrowth`, so farming
 // the same monster for lives gets harder every time.
-export const GAME = { startingLives: 20, defaultMonsterLives: 1, respawnHpGrowth: 1.4 } as const;
+export const GAME = { startingLives: 200, defaultMonsterLives: 1, respawnHpGrowth: 1.4 } as const;
 
 export const SIMULATION = { tickRate: 30 } as const;
 
@@ -69,50 +69,106 @@ export function towerStats(base: TowerStats, levels: TowerLevels): TowerStats {
   };
 }
 
-interface MonsterStats { readonly hp: number; readonly cellsPerSecond: number; readonly lives?: number }
+/**
+ * How a monster behaves. Each archetype is a `Monster` class in monster.ts, so adding one
+ * here does not compile until its class exists.
+ */
+export type ArchetypeId =
+  // Follows the maze from spawn to exit and takes every hit: the only behavior so far.
+  | 'walker';
 
-export const MONSTERS = {
-  heavy: { hp: 65, cellsPerSecond: 1.2 },
-  standard: { hp: 25, cellsPerSecond: 2.2 },
-  fast: { hp: 16, cellsPerSecond: 3.7 },
-  // Brute: double the heavy's HP at standard speed. Boss: ten times the heavy's HP at heavy speed.
-  brute: { hp: 120, cellsPerSecond: 2.2, lives: 3 },
-  boss: { hp: 600, cellsPerSecond: 1.3, lives: 10 },
-} as const satisfies Record<string, MonsterStats>;
-
-export type MonsterKind = keyof typeof MONSTERS;
-
-/** Lives returned by killing this monster, and lost when it exits. */
-export function monsterLives(kind: MonsterKind): number {
-  const stats: MonsterStats = MONSTERS[kind];
-  return stats.lives ?? GAME.defaultMonsterLives;
+/** A body on a behavior: the base stats of a monster before any modifier. */
+export interface MonsterSpecies {
+  readonly archetype: ArchetypeId;
+  readonly hp: number;
+  readonly cellsPerSecond: number;
+  /** Lives returned by a kill and lost on an exit; `GAME.defaultMonsterLives` when absent. */
+  readonly lives?: number;
+  /** Damage removed from every hit, which never drops below zero; 0 when absent. */
+  readonly armor?: number;
 }
 
-export interface WaveGroup {
-  readonly monster: MonsterKind;
+// Keys are inferred from the table, values share one type: a field set on one species
+// only stays readable on all of them (as undefined), so adding one breaks no caller.
+const speciesTable = {
+  heavy: { archetype: 'walker', hp: 65, cellsPerSecond: 1.2 },
+  standard: { archetype: 'walker', hp: 25, cellsPerSecond: 2.2 },
+  fast: { archetype: 'walker', hp: 16, cellsPerSecond: 3.7 },
+  // Tank: a little less health than the heavy, a little faster, and armored.
+  tank: { archetype: 'walker', hp: 45, cellsPerSecond: 1.5, armor: 2 },
+  brute: { archetype: 'walker', hp: 120, cellsPerSecond: 2.2, lives: 3 },
+  boss: { archetype: 'walker', hp: 600, cellsPerSecond: 1.3, lives: 10 },
+} satisfies Record<string, MonsterSpecies>;
+
+export type SpeciesId = keyof typeof speciesTable;
+export const SPECIES: Readonly<Record<SpeciesId, MonsterSpecies>> = speciesTable;
+
+/** What a modifier does to a monster's stats. Factors multiply, additions add. */
+export interface StatChange {
+  readonly hpFactor?: number;
+  readonly speedFactor?: number;
+  readonly armor?: number;
+  readonly lives?: number;
+}
+
+/**
+ * A trait any species can carry, at a chosen power. Changes are combined by multiplying
+ * factors and adding additions, so the order of a monster's modifiers never matters.
+ */
+export interface MonsterModifier {
+  /** Power used when a spec names the modifier without one. */
+  readonly power: number;
+  /** The change at a given power. */
+  readonly effect: (power: number) => StatChange;
+}
+
+const modifierTable = {
+  // Elite: health × power, and 2 more lives whatever the power.
+  elite: { power: 3, effect: power => ({ hpFactor: power, lives: 2 }) },
+  armored: { power: 1, effect: power => ({ armor: power }) },
+  swift: { power: 1.3, effect: power => ({ speedFactor: power }) },
+} satisfies Record<string, MonsterModifier>;
+
+export type ModifierId = keyof typeof modifierTable;
+export const MODIFIERS: Readonly<Record<ModifierId, MonsterModifier>> = modifierTable;
+
+/** A modifier at its default power, or `[id, power]` to choose one: `['elite', 4]`. */
+export type ModifierRef = ModifierId | readonly [ModifierId, number];
+
+/** What to create: a species and the modifiers applied to it. */
+export interface MonsterSpec {
+  readonly species: SpeciesId;
+  readonly modifiers?: readonly ModifierRef[];
+}
+
+export interface WaveGroup extends MonsterSpec {
   readonly count: number;
   readonly startTick: number;
   readonly intervalTicks: number;
 }
 export interface Wave { readonly groups: readonly WaveGroup[] }
-export interface Spawn { readonly monster: MonsterKind; readonly tick: number }
+export interface Spawn extends MonsterSpec { readonly tick: number }
 
 // Equal-time spawns use group order. All timing is in fixed simulation ticks.
 export function waveSchedule(wave: Wave): Spawn[] {
   return wave.groups.flatMap(group => Array.from({ length: group.count }, (_, i) => ({
-    monster: group.monster, tick: group.startTick + i * group.intervalTicks,
+    species: group.species,
+    ...(group.modifiers === undefined ? {} : { modifiers: group.modifiers }),
+    tick: group.startTick + i * group.intervalTicks,
   }))).sort((a, b) => a.tick - b.tick);
 }
 export const WAVES: readonly Wave[] = [
-  { groups: [{ monster: 'standard', count: 8, startTick: 0, intervalTicks: 36 }] },
-  { groups: [{ monster: 'fast', count: 12, startTick: 0, intervalTicks: 24 }] },
-  { groups: [{ monster: 'heavy', count: 10, startTick: 0, intervalTicks: 45 }] },
-  { groups: [{ monster: 'standard', count: 20, startTick: 0, intervalTicks: 15 }] },
+  { groups: [{ species: 'standard', count: 8, startTick: 0, intervalTicks: 36 }] },
+  { groups: [{ species: 'fast', count: 12, startTick: 0, intervalTicks: 24 }] },
+  { groups: [{ species: 'heavy', count: 10, startTick: 0, intervalTicks: 45 }] },
+  { groups: [{ species: 'tank', count: 8, startTick: 0, intervalTicks: 45 }] },
+  { groups: [{ species: 'standard',modifiers:['elite',"armored"], count: 10, startTick: 0, intervalTicks: 15 }] },
   { groups: [
-    { monster: 'standard', count: 12, startTick: 0, intervalTicks: 36 },
-    { monster: 'fast', count: 12, startTick: 12, intervalTicks: 36 },
-    { monster: 'heavy', count: 12, startTick: 24, intervalTicks: 36 },
+    { species: 'standard', count: 8, startTick: 36, intervalTicks: 36 },
+    { species: 'fast', count: 8, startTick: 24, intervalTicks: 36 },
+    { species: 'heavy', count: 8, startTick: 12, intervalTicks: 36 },
+    { species: 'tank', count: 8, startTick: 0, intervalTicks: 45 }
   ] },
-  { groups: [{ monster: 'brute', count: 3, startTick: 0, intervalTicks: 90 }] },
-  { groups: [{ monster: 'boss', count: 1, startTick: 0, intervalTicks: 0 }] },
+  { groups: [{ species: 'heavy',modifiers:['elite',"armored"], count: 3, startTick: 0, intervalTicks: 70 }] },
+  { groups: [{ species: 'boss', count: 1, startTick: 0, intervalTicks: 0 }] },
 ];

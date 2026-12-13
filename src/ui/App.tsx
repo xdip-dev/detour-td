@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import { cellPoint } from '../game/grid';
-import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, LIMITS, MONSTERS, monsterLives, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
-import type { MonsterKind, TowerKind, UpgradeTrack } from '../game/config';
+import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, LIMITS, MODIFIERS, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
+import type { ModifierId, ModifierRef, MonsterSpec, SpeciesId, TowerKind, UpgradeTrack } from '../game/config';
+import { monsterStats, resolveModifier } from '../game/monster';
 import { generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
 import type { EditResult, RunStats, StructureView, WaveTally } from '../game/world';
@@ -21,7 +22,28 @@ const TOOL_TABS = [
   { id: 'skill', label: 'Skill' },
 ] as const;
 type ToolTab = typeof TOOL_TABS[number]['id'];
-const MONSTER_LABELS: Record<MonsterKind, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides', brute: 'Brutes', boss: 'Boss' };
+const SPECIES_LABELS: Record<SpeciesId, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides', tank: 'Tanks', brute: 'Brutes', boss: 'Boss' };
+// `sign` tells how a power other than the default reads: a factor (×4) or an addition (+2).
+const MODIFIER_LABELS: Record<ModifierId, { name: string; sign: '×' | '+' }> = {
+  armored: { name: 'blindés', sign: '+' },
+  elite: { name: 'élites', sign: '×' },
+  swift: { name: 'véloces', sign: '×' },
+};
+
+function modifierLabel(ref: ModifierRef): string {
+  const { id, power } = resolveModifier(ref);
+  const { name, sign } = MODIFIER_LABELS[id];
+  return power === MODIFIERS[id].power ? name : `${name} ${sign}${format.format(power)}`;
+}
+
+function groupLabel(spec: MonsterSpec): string {
+  return [SPECIES_LABELS[spec.species], ...(spec.modifiers ?? []).map(modifierLabel)].join(' ');
+}
+
+function groupStats(spec: MonsterSpec): string {
+  const { hp, cellsPerSecond, armor, lives } = monsterStats(spec);
+  return [`${hp} PV`, `${format.format(cellsPerSecond)} cases/s`, ...(armor > 0 ? [`armure ${armor}`] : []), plural(lives, 'vie')].join(', ');
+}
 const format = new Intl.NumberFormat('fr-FR');
 const LIVES_RULE = `Chaque élimination rend les vies du monstre (${GAME.defaultMonsterLives} par défaut) et il réapparaît à pleine vie. Chaque monstre qui atteint la sortie coûte autant de vies.`;
 
@@ -342,6 +364,8 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <li><span className="legend-wall" /> Mur</li>
           <li><span className="legend-tower" /> Tour</li>
           <li><span className="legend-enemy">··</span> Monstre</li>
+          <li><span className="legend-elite" /> Élite</li>
+          <li><span className="legend-boss" /> Boss</li>
         </ul>
       </section>
 
@@ -552,8 +576,8 @@ function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: 
               <li className={`wave-option${done ? ' is-done' : ''}`} key={index} aria-current={inProgress ? 'step' : undefined}>
                 <span className="wave-number">{done ? '✓' : index + 1}</span>
                 <span className="wave-description">
-                  <strong>{wave.groups.map(group => `${MONSTER_LABELS[group.monster]} × ${group.count}`).join(' + ')}</strong>
-                  {wave.groups.map(group => <small key={group.monster}>{MONSTER_LABELS[group.monster]} : {MONSTERS[group.monster].hp} PV, {MONSTERS[group.monster].cellsPerSecond} cases/s, {plural(monsterLives(group.monster), 'vie')}</small>)}
+                  <strong>{wave.groups.map(group => `${groupLabel(group)} × ${group.count}`).join(' + ')}</strong>
+                  {wave.groups.map((group, g) => <small key={g}>{groupLabel(group)} : {groupStats(group)}</small>)}
                 </span>
               </li>
             );
