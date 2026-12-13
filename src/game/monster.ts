@@ -1,4 +1,4 @@
-import { GAME, MODIFIERS, SPECIES } from './config';
+import { GAME, MODIFIERS, SPECIES, tierHpFactor } from './config';
 import type { ArchetypeId, ModifierId, ModifierRef, MonsterSpec, SpeciesId, StatChange } from './config';
 import type { Point } from './grid';
 
@@ -31,10 +31,11 @@ export function resolveModifier(ref: ModifierRef): { readonly id: ModifierId; re
 }
 
 /**
- * Resolves a spec into final stats: the species' values, with every modifier's factors
- * multiplied in and its additions summed. Health rounds up, like at respawn.
+ * Resolves a spec into final stats on a palier (1 by default): the species' values, with every
+ * modifier's factors and the palier's health factor multiplied in, and the modifiers'
+ * additions summed. Health rounds up, like at respawn.
  */
-export function monsterStats(spec: MonsterSpec): MonsterStats {
+export function monsterStats(spec: MonsterSpec, tier = 1): MonsterStats {
   const species = SPECIES[spec.species];
   const changes = (spec.modifiers ?? []).map(ref => {
     const { id, power } = resolveModifier(ref);
@@ -43,7 +44,7 @@ export function monsterStats(spec: MonsterSpec): MonsterStats {
   const product = (key: 'hpFactor' | 'speedFactor') => changes.reduce((f, change: StatChange) => f * (change[key] ?? 1), 1);
   const sum = (key: 'armor' | 'lives') => changes.reduce((total, change: StatChange) => total + (change[key] ?? 0), 0);
   return {
-    hp: Math.ceil(species.hp * product('hpFactor')),
+    hp: Math.ceil(species.hp * product('hpFactor') * tierHpFactor(tier)),
     cellsPerSecond: species.cellsPerSecond * product('speedFactor'),
     lives: (species.lives ?? GAME.defaultMonsterLives) + sum('lives'),
     armor: (species.armor ?? 0) + sum('armor'),
@@ -119,11 +120,11 @@ export const ARCHETYPE_CLASSES: Readonly<Record<ArchetypeId, MonsterClass>> = { 
 
 /**
  * The only way monsters enter the game: builds the class of the species' archetype
- * with the stats resolved from the spec.
+ * with the stats resolved from the spec on the palier being played (1 by default).
  */
-export function createMonster(id: number, spec: MonsterSpec, cell: number, position: Point): Monster {
+export function createMonster(id: number, spec: MonsterSpec, cell: number, position: Point, tier = 1): Monster {
   const ArchetypeClass = ARCHETYPE_CLASSES[SPECIES[spec.species].archetype];
-  return new ArchetypeClass(id, spec.species, modifierIds(spec), monsterStats(spec), cell, position);
+  return new ArchetypeClass(id, spec.species, modifierIds(spec), monsterStats(spec, tier), cell, position);
 }
 
 /** The modifiers a spec names, once each in their first order, whatever their power. */

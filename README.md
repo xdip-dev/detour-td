@@ -17,9 +17,20 @@ Prérequis : Node.js 22.12+ (branche 22), 24 ou 26+. Ouvrez l’adresse affiché
 
 ## Économie et score
 
-Départ : 30 or, 20 vies, sans plafond. Mur : coût 1, remboursement intégral. Tour : coût 10, revendue 10 or (prix de base intégral ; les améliorations ne sont pas remboursées). Déplacer un mur ou une tour est gratuit. Dans **Skill**, démolir une ruine coûte 20 or, sans remboursement. Les éliminations ne rapportent pas d’or ; chaque vague entièrement résolue avec des vies rapporte 25 or (valeur provisoire), une seule fois.
+Départ : 30 or, 20 vies, sans plafond. Mur : coût 1, remboursement intégral. Tour : coût 10, revendue 10 or (prix de base intégral ; les améliorations ne sont pas remboursées). Déplacer un mur ou une tour est gratuit. Dans le **Shop**, démolir une ruine coûte 20 or, sans remboursement. Les éliminations ne rapportent pas d’or ; chaque vague entièrement résolue avec des vies rapporte 25 or (valeur provisoire), une seule fois.
 
 Le score vaut **1 point par PV réellement retiré** : infliger 20 dégâts à une cible à 3 PV rapporte 3 points. Chaque vie de monstre entamée compte, réapparitions comprises. Le trajet, les ralentissements, l’or et les éliminations n’ajoutent aucun bonus.
+
+## Paliers et shop
+
+Survivre à la dernière vague termine le **palier** en cours. Le joueur peut alors **continuer au palier suivant** (ou rejouer la seed) : les mêmes vagues reviennent dans le même ordre, avec des monstres plus résistants. Il n’y a pas de dernier palier. Au palier n, chaque monstre démarre avec ses PV × 1,33ⁿ⁻¹ (arrondi au supérieur, cumulatif : ×1,33, ×1,77, ×2,35…), et ses réapparitions grandissent à partir de ces PV. Constructions, améliorations, ruines démolies, or et vies sont conservés d’un palier à l’autre ; une défaite termine la partie, quel que soit le palier.
+
+Le **Shop** (onglet à côté de Construction) est ouvert entre les vagues :
+
+- **Démolir une ruine** : 20 or, sans limite.
+- **Emplacement de tour** : 80 or, +1 à la limite de tours pour le reste de la partie. Un seul par palier : chaque palier remet le stock à 1, sans cumul (ne rien acheter au palier 1 ne donne pas 2 emplacements au palier 2).
+
+Rien n’est sauvegardé : recommencer ramène au palier 1, sans emplacement acheté.
 
 ## Améliorations des tours
 

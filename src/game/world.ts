@@ -1,5 +1,5 @@
-import { ECONOMY, GAME, LIMITS, waveSchedule, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
-import type { ModifierId, Spawn, SpeciesId, TowerKind, TowerLevels, UpgradeTrack, Wave } from './config';
+import { ECONOMY, GAME, LIMITS, SHOP, waveSchedule, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
+import type { ModifierId, ShopItem, Spawn, SpeciesId, TowerKind, TowerLevels, UpgradeTrack, Wave } from './config';
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
 import { createMonster } from './monster';
@@ -8,16 +8,20 @@ import { buildNavigation, nextStep } from './navigation';
 import type { Navigation } from './navigation';
 
 export type EditTool = 'place' | 'remove' | 'break-rock';
+/** `victory` means every wave of the current palier is cleared; the run may go on to the next one. */
 export type Phase = 'preparation' | 'wave' | 'victory' | 'defeat';
-export type EditResult = 'locked' | 'ok' | 'bounds' | 'terrain' | 'no-rock' | 'waypoint' | 'occupied' | 'empty' | 'enemy' | 'route' | 'stranded' | 'gold' | 'limit' | 'no-tower';
+export type EditResult = 'locked' | 'ok' | 'bounds' | 'terrain' | 'no-rock' | 'waypoint' | 'occupied' | 'empty' | 'enemy' | 'route' | 'stranded' | 'gold' | 'limit' | 'no-tower' | 'sold-out';
 type EditCommand =
   | { type: 'place'; cell: number; tower?: TowerKind }
   | { type: 'remove' | 'break-rock'; cell: number }
   // Free; the tower keeps its upgrades and cooldown.
   | { type: 'move'; from: number; to: number }
   // The only command accepted during a wave, since it leaves the maze unchanged.
-  | { type: 'upgrade'; cell: number; track: UpgradeTrack };
-type WaveCommand = { type: 'start-wave' } | { type: 'restart-waves' };
+  | { type: 'upgrade'; cell: number; track: UpgradeTrack }
+  // Between waves only, within the item's stock for the palier.
+  | { type: 'buy'; item: ShopItem };
+// `next-tier` is accepted only once the palier is cleared (victory).
+type WaveCommand = { type: 'start-wave' } | { type: 'restart-waves' } | { type: 'next-tier' };
 export type MazeCommand = EditCommand | WaveCommand;
 
 export interface EnemyView extends Point {
@@ -77,10 +81,18 @@ export interface WaveTally {
 export interface RunStats {
   readonly phase: Phase;
   readonly lives: number;
+  /** Waves completed over the whole run, every palier included. */
   readonly completed: number;
   readonly damage: number;
   readonly gold: number;
+  /** Palier being played, from 1. */
+  readonly tier: number;
+  /** Waves started on the current palier. */
   readonly wave: number;
+  /** Towers allowed on the map: the base limit plus the slots bought. */
+  readonly towerLimit: number;
+  /** What is left of each shop item for the current palier. */
+  readonly shopStock: Readonly<Record<ShopItem, number>>;
   readonly active: number;
   readonly waiting: number;
   readonly finished: number;
@@ -91,6 +103,11 @@ export interface RunStats {
 }
 
 const EMPTY_TALLY: WaveTally = { kills: 0, exits: 0, livesGained: 0, livesLost: 0 };
+
+/** A full shop, as every palier starts: unsold stock is not carried over. */
+function restock(): Record<ShopItem, number> {
+  return Object.fromEntries((Object.keys(SHOP) as ShopItem[]).map(item => [item, SHOP[item].stock])) as Record<ShopItem, number>;
+}
 
 export class MazeWorld {
   private outcomes: CombatOutcome[] = [];
@@ -111,7 +128,10 @@ export class MazeWorld {
   private gold: number = ECONOMY.startingGold;
   private enemies: Monster[] = [];
   private tick = 0;
+  private tier = 1;
   private wave = 0;
+  private towerSlots = 0;
+  private stock = restock();
   private pending = 0;
   private nextSpawnAt = 0;
   private nextId = 0;
@@ -158,6 +178,14 @@ export class MazeWorld {
     return { walls: this.placed.size - this.towers.size, towers: this.towers.size };
   }
 
+  get towerLimit(): number {
+    return LIMITS.towers + this.towerSlots;
+  }
+
+  previewBuy(item: ShopItem): EditResult {
+    return this.proposeBuy(item).result;
+  }
+
   previewMove(from: number, to: number): EditResult {
     return this.propose({ type: 'move', from, to }).result;
   }
@@ -170,7 +198,10 @@ export class MazeWorld {
     return {
       phase: this.phase, lives: this.lives, completed: this.completed, damage: this.damage,
       gold: this.gold,
+      tier: this.tier,
       wave: this.wave,
+      towerLimit: this.towerLimit,
+      shopStock: { ...this.stock },
       active: this.enemies.length,
       waiting: this.pending,
       finished: this.finished,
@@ -191,6 +222,16 @@ export class MazeWorld {
   dispatch(command: MazeCommand): EditResult | boolean;
   dispatch(command: MazeCommand): EditResult | boolean {
     if (command.type === 'restart-waves') { this.resetCombat(); return true; }
+    if (command.type === 'next-tier') {
+      if (this.phase !== 'victory') return false;
+      // Everything built, bought and earned stays; only the waves and the shop start over.
+      this.tier++;
+      this.wave = 0;
+      this.stock = restock();
+      this.phase = 'preparation';
+      this.edits++;
+      return true;
+    }
     if (command.type === 'start-wave') {
       const wave = this.waves[this.wave];
       if (!wave || this.phase !== 'preparation') return false;
@@ -203,6 +244,17 @@ export class MazeWorld {
       this.waveStartedAt = this.tick + 1;
       this.nextSpawnAt = this.waveStartedAt + this.schedule[0].tick;
       return true;
+    }
+
+    if (command.type === 'buy') {
+      const proposal = this.proposeBuy(command.item);
+      if (proposal.result === 'ok') {
+        this.gold -= proposal.cost;
+        this.stock[command.item]--;
+        if (command.item === 'towerSlot') this.towerSlots++;
+        this.edits++;
+      }
+      return proposal.result;
     }
 
     if (command.type === 'upgrade') {
@@ -258,7 +310,7 @@ export class MazeWorld {
     if (this.pending === 0 && this.enemies.length === 0) {
       this.gold += ECONOMY.waveReward;
       this.completed++;
-      this.phase = this.completed === this.waves.length ? 'victory' : 'preparation';
+      this.phase = this.wave === this.waves.length ? 'victory' : 'preparation';
     }
     return shots;
   }
@@ -299,7 +351,10 @@ export class MazeWorld {
     this.waveStartedAt = 0;
     this.enemies = [];
     this.tick = 0;
+    this.tier = 1;
     this.wave = 0;
+    this.towerSlots = 0;
+    this.stock = restock();
     this.pending = 0;
     this.nextId = 0;
     this.finished = 0;
@@ -311,7 +366,7 @@ export class MazeWorld {
 
   private spawnEnemy(): void {
     const spawn = this.schedule[this.schedule.length - this.pending];
-    this.enemies.push(createMonster(this.nextId++, spawn, this.map.spawn, cellPoint(this.map, this.map.spawn)));
+    this.enemies.push(createMonster(this.nextId++, spawn, this.map.spawn, cellPoint(this.map, this.map.spawn), this.tier));
     this.pending--;
     this.nextSpawnAt = this.pending > 0 ? this.waveStartedAt + this.schedule[this.schedule.length - this.pending].tick : Infinity;
   }
@@ -380,6 +435,14 @@ export class MazeWorld {
     return { result: 'ok', cost, tower };
   }
 
+  private proposeBuy(item: ShopItem): { result: 'ok'; cost: number } | { result: Exclude<EditResult, 'ok'> } {
+    if (this.phase !== 'preparation') return { result: 'locked' };
+    if (this.stock[item] <= 0) return { result: 'sold-out' };
+    const { cost } = SHOP[item];
+    if (this.gold < cost) return { result: 'gold' };
+    return { result: 'ok', cost };
+  }
+
   /** Checks that a cell can receive a structure: on the map, free, and not a waypoint or rock. */
   private freeCell(cell: number): Exclude<EditResult, 'ok'> | undefined {
     if (this.waypoints.includes(cell)) return 'waypoint';
@@ -393,7 +456,7 @@ export class MazeWorld {
     return Number.isInteger(cell) && cell >= 0 && cell < this.map.width * this.map.height;
   }
 
-  private propose(command: Exclude<EditCommand, { type: 'upgrade' }>):
+  private propose(command: Exclude<EditCommand, { type: 'upgrade' | 'buy' }>):
     | { result: 'ok'; goldChange: number; map: MazeMap; obstacles: Set<number>; nav: Navigation }
     | { result: Exclude<EditResult, 'ok'> } {
     if (this.phase !== 'preparation') return { result: 'locked' };
@@ -431,7 +494,7 @@ export class MazeWorld {
         const blocked = this.freeCell(cell);
         if (blocked) return { result: blocked };
         const { walls, towers } = this.structureCounts;
-        if (tower ? towers >= LIMITS.towers : walls >= LIMITS.walls) return { result: 'limit' };
+        if (tower ? towers >= this.towerLimit : walls >= LIMITS.walls) return { result: 'limit' };
         goldChange = -(tower ? ECONOMY.towerCost : ECONOMY.wallCost);
         obstacles.add(cell);
       }

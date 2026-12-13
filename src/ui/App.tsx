@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import { cellPoint } from '../game/grid';
-import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, LIMITS, MODIFIERS, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
+import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, LIMITS, MODIFIERS, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
 import type { ModifierId, ModifierRef, MonsterSpec, SpeciesId, TowerKind, UpgradeTrack } from '../game/config';
 import { monsterStats, resolveModifier } from '../game/monster';
 import { generateMap } from '../game/generation';
@@ -19,7 +19,7 @@ const TOWER_LABELS: Record<TowerKind, string> = { short: 'Explosion', dual: 'Mul
 const TOWER_KINDS: readonly TowerKind[] = ['long', 'dual', 'freeze', 'short'];
 const TOOL_TABS = [
   { id: 'construction', label: 'Construction' },
-  { id: 'skill', label: 'Skill' },
+  { id: 'shop', label: 'Shop' },
 ] as const;
 type ToolTab = typeof TOOL_TABS[number]['id'];
 const SPECIES_LABELS: Record<SpeciesId, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides', tank: 'Tanks', brute: 'Brutes', boss: 'Boss' };
@@ -40,8 +40,8 @@ function groupLabel(spec: MonsterSpec): string {
   return [SPECIES_LABELS[spec.species], ...(spec.modifiers ?? []).map(modifierLabel)].join(' ');
 }
 
-function groupStats(spec: MonsterSpec): string {
-  const { hp, cellsPerSecond, armor, lives } = monsterStats(spec);
+function groupStats(spec: MonsterSpec, tier: number): string {
+  const { hp, cellsPerSecond, armor, lives } = monsterStats(spec, tier);
   return [`${hp} PV`, `${format.format(cellsPerSecond)} cases/s`, ...(armor > 0 ? [`armure ${armor}`] : []), plural(lives, 'vie')].join(', ');
 }
 const format = new Intl.NumberFormat('fr-FR');
@@ -49,6 +49,16 @@ const LIVES_RULE = `Chaque élimination rend les vies du monstre (${GAME.default
 
 function signed(value: number): string {
   return value > 0 ? `+${value}` : value < 0 ? `−${-value}` : '0';
+}
+
+/** Health factor of the monsters on a palier, as shown to the player: ×1,33. */
+function hpFactorLabel(tier: number): string {
+  return `×${rate(tierHpFactor(tier))}`;
+}
+
+/** Waves cleared on the palier being played; every palier plays all of WAVES. */
+function tierCompleted(stats: RunStats): number {
+  return stats.completed - (stats.tier - 1) * WAVES.length;
 }
 
 function plural(count: number, word: string): string {
@@ -59,10 +69,10 @@ function waveSummary(wave: number, tally: WaveTally): string {
   const net = tally.livesGained - tally.livesLost;
   return `Vague ${wave} : ${plural(tally.kills, 'élimination')}, ${plural(tally.exits, 'sortie')}, ${signed(net)} ${Math.abs(net) > 1 ? 'vies' : 'vie'}.`;
 }
-const EDIT_FEEDBACK: Record<Exclude<EditResult, 'ok'>, string> = {
+const EDIT_FEEDBACK: Record<Exclude<EditResult, 'ok' | 'limit'>, string> = {
   locked: 'Construction disponible entre les vagues.',
   bounds: 'Cette case est hors de la carte.',
-  terrain: 'Cette case contient une ruine. Utilisez « Démolir une ruine » dans Skill.',
+  terrain: 'Cette case contient une ruine. Utilisez « Démolir une ruine » dans le Shop.',
   'no-rock': 'Choisissez une case avec une ruine.',
   waypoint: 'Le départ, les balises et la sortie doivent rester libres.',
   occupied: 'Il y a déjà une construction sur cette case.',
@@ -71,9 +81,15 @@ const EDIT_FEEDBACK: Record<Exclude<EditResult, 'ok'>, string> = {
   route: 'Cette construction couperait le trajet obligatoire.',
   stranded: 'Cette construction coincerait un monstre déjà en route.',
   gold: 'Vous n’avez pas assez d’or pour cette action.',
-  limit: `Limite atteinte : ${LIMITS.walls} murs et ${LIMITS.towers} tours au maximum. Déplacez ou retirez une construction.`,
   'no-tower': 'Seules les tours peuvent être améliorées.',
+  'sold-out': 'Déjà acheté sur ce palier : le stock revient au palier suivant.',
 };
+
+function editFeedback(result: Exclude<EditResult, 'ok'>, towerLimit: number): string {
+  return result === 'limit'
+    ? `Limite atteinte : ${LIMITS.walls} murs et ${towerLimit} tours au maximum. Déplacez ou retirez une construction, ou achetez un emplacement de tour dans le Shop.`
+    : EDIT_FEEDBACK[result];
+}
 const UPGRADE_LABELS: Record<UpgradeTrack, string> = { damage: 'Dégâts', speed: 'Cadence' };
 type ConstructionTool = Exclude<BuildTool, 'break-rock' | 'move'>;
 
@@ -124,7 +140,8 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const { map } = world;
   const waveInProgress = stats.phase === 'wave';
   const locked = stats.phase !== 'preparation';
-  const ended = stats.phase === 'victory' || stats.phase === 'defeat';
+  const tierCleared = stats.phase === 'victory';
+  const ended = tierCleared || stats.phase === 'defeat';
   const nextWave = WAVES[stats.wave];
   const tool: BuildTool = moving ? 'move' : toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : 'select';
   const inspected = selected === null ? undefined : world.structureAt(selected);
@@ -190,7 +207,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     if (result === 'ok') setStats(world.stats());
     const level = world.structureAt(selected);
     setStatus({
-      text: result === 'ok' && level?.type === 'tower' ? `${UPGRADE_LABELS[track]} amélioré${track === 'speed' ? 'e' : 's'} : niveau ${level.levels[track]}.` : result === 'ok' ? '' : EDIT_FEEDBACK[result],
+      text: result === 'ok' && level?.type === 'tower' ? `${UPGRADE_LABELS[track]} amélioré${track === 'speed' ? 'e' : 's'} : niveau ${level.levels[track]}.` : result === 'ok' ? '' : editFeedback(result, stats.towerLimit),
       invalid: result !== 'ok',
     });
   }
@@ -205,9 +222,9 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     let next: ToolTab;
     switch (event.key) {
       case 'ArrowLeft':
-      case 'ArrowRight': next = toolTab === 'construction' ? 'skill' : 'construction'; break;
+      case 'ArrowRight': next = toolTab === 'construction' ? 'shop' : 'construction'; break;
       case 'Home': next = 'construction'; break;
-      case 'End': next = 'skill'; break;
+      case 'End': next = 'shop'; break;
       default: return;
     }
     event.preventDefault();
@@ -251,7 +268,29 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     }
     const change = world.navigation.distance - before;
     const delta = change === 0 ? '' : ` Trajet : ${change > 0 ? '+' : '−'}${Math.abs(change)} cases.`;
-    setStatus({ text: result === 'ok' ? action + delta : EDIT_FEEDBACK[result], invalid: result !== 'ok' });
+    setStatus({ text: result === 'ok' ? action + delta : editFeedback(result, stats.towerLimit), invalid: result !== 'ok' });
+  }
+
+  function buyTowerSlot() {
+    const result = world.dispatch({ type: 'buy', item: 'towerSlot' });
+    if (result === 'ok') setStats(world.stats());
+    setStatus({
+      text: result === 'ok' ? `Emplacement acheté : ${world.towerLimit} tours au maximum.` : editFeedback(result, world.towerLimit),
+      invalid: result !== 'ok',
+    });
+  }
+
+  function continueTier() {
+    if (!world.dispatch({ type: 'next-tier' })) return;
+    const next = world.stats();
+    setStats(next);
+    setSelected(null);
+    setMoving(false);
+    setPaused(false);
+    setStatus({
+      text: `Palier ${next.tier} : mêmes vagues, PV des monstres ${hpFactorLabel(next.tier)}. Shop réapprovisionné. Préparez la vague 1.`,
+      invalid: false,
+    });
   }
 
   function launchWave() {
@@ -271,10 +310,10 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     setSelected(null);
     setMoving(false);
     setPaused(false);
-    setStatus({ text: 'Nouvelle partie : terrain, or et vies restaurés. Préparez la vague 1.', invalid: false });
+    setStatus({ text: 'Nouvelle partie au palier 1 : terrain, or, vies et shop restaurés. Préparez la vague 1.', invalid: false });
   }
 
-  const phaseLabel = stats.phase === 'preparation' ? 'Préparation' : stats.phase === 'wave' ? paused ? 'En pause' : 'Combat' : stats.phase === 'victory' ? 'Victoire' : 'Défaite';
+  const phaseLabel = stats.phase === 'preparation' ? 'Préparation' : stats.phase === 'wave' ? paused ? 'En pause' : 'Combat' : tierCleared ? 'Palier terminé' : 'Défaite';
   const selectedPoint = inspected && selected !== null ? cellPoint(map, selected) : null;
 
   return (
@@ -300,6 +339,8 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
         <div className="command-bar">
           <div className="session-hud" aria-live="polite">
             <span className={`phase-chip phase-${stats.phase}${paused && waveInProgress ? ' is-paused' : ''}`}>{phaseLabel}</span>
+            <span className="hud-stat tier" title={`PV des monstres ${hpFactorLabel(stats.tier)}`}>Palier <b>{stats.tier}</b>
+              {stats.tier > 1 && <small>PV {hpFactorLabel(stats.tier)}</small>}</span>
             <span className="hud-stat"><b>{stats.lives}</b> vies</span>
             <span className="hud-stat gold"><b>{stats.gold}</b> or</span>
             <span className="hud-stat"><b>{stats.phase === 'preparation' ? Math.min(stats.wave + 1, WAVES.length) : stats.wave}</b>/{WAVES.length} vagues</span>
@@ -318,9 +359,9 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
               title={paused ? 'Reprendre' : 'Mettre en pause'} aria-label={paused ? 'Reprendre' : 'Mettre en pause'}>
               <Icon name={paused ? 'play' : 'pause'} />
             </button>
-            <button type="button" className="primary launch" onClick={launchWave} disabled={locked || !nextWave}>
+            <button type="button" className="primary launch" onClick={tierCleared ? continueTier : launchWave} disabled={!tierCleared && (locked || !nextWave)}>
               <Icon name="play" size={16} />
-              {ended ? 'Partie terminée' : waveInProgress ? 'Vague en cours' : nextWave ? `Lancer la vague ${stats.wave + 1}` : 'Vagues terminées'}
+              {tierCleared ? `Continuer au palier ${stats.tier + 1}` : ended ? 'Partie terminée' : waveInProgress ? 'Vague en cours' : nextWave ? `Lancer la vague ${stats.wave + 1}` : 'Vagues terminées'}
             </button>
           </div>
         </div>
@@ -331,22 +372,29 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             anchor={{ x: selectedPoint.x, y: selectedPoint.y, width: map.width, height: map.height }}
             onClose={() => { setSelected(null); setMoving(false); }}
             onUpgrade={upgrade} onMove={startMove} onSell={() => selected !== null && edit('remove', selected)} />}
-          {ended && <section className="result-panel" aria-label="Bilan final">
-            <h2>{stats.phase === 'victory' ? 'Victoire !' : 'Défaite'}</h2>
+          {ended && <section className="result-panel" aria-label={tierCleared ? `Bilan du palier ${stats.tier}` : 'Bilan final'}>
+            <h2>{tierCleared ? `Palier ${stats.tier} terminé !` : 'Défaite'}</h2>
             <dl className="result-stats">
-              <div><dt>Vagues terminées</dt><dd>{stats.completed} / {WAVES.length}</dd></div>
+              <div><dt>Palier</dt><dd>{stats.tier}{stats.tier > 1 && <small> (PV {hpFactorLabel(stats.tier)})</small>}</dd></div>
+              <div><dt>Vagues terminées</dt><dd>{tierCompleted(stats)} / {WAVES.length}{stats.tier > 1 && <small> ({stats.completed} au total)</small>}</dd></div>
               <div><dt>Vies restantes</dt><dd>{stats.lives}</dd></div>
               <div><dt>Bilan des vies</dt><dd>{signed(stats.livesGained - stats.livesLost)} <small>(+{stats.livesGained} / −{stats.livesLost})</small></dd></div>
               <div><dt>Éliminations</dt><dd>{stats.killed}</dd></div>
               <div><dt>Dégâts utiles</dt><dd>{stats.damage}</dd></div>
             </dl>
-            <button type="button" className="primary" onClick={restartWaves}>Rejouer la même seed</button>
+            {tierCleared && <p className="result-note">
+              Au palier {stats.tier + 1}, les mêmes vagues reviennent avec des PV {hpFactorLabel(stats.tier + 1)}. Constructions, améliorations, or et vies sont conservés ; le shop est réapprovisionné.
+            </p>}
+            <div className="result-actions">
+              {tierCleared && <button type="button" className="primary" onClick={continueTier}>Continuer au palier {stats.tier + 1}</button>}
+              <button type="button" className={tierCleared ? 'secondary' : 'primary'} onClick={restartWaves}>Rejouer la même seed</button>
+            </div>
           </section>}
         </div>
         <div className="board-footer">
           <div className={`feedback${status.invalid ? ' invalid' : ''}`} role="status">
             <Icon name="hint" size={16} /><span>{status.text.startsWith('Vague ') && stats.phase !== 'wave'
-              ? `${waveSummary(stats.wave, stats.waveTally)} ${ended ? 'Partie terminée. Consultez votre bilan ou rejouez la même seed.' : 'Réorganisez votre défense avant de lancer la suivante.'}`
+              ? `${waveSummary(stats.wave, stats.waveTally)} ${tierCleared ? `Palier ${stats.tier} terminé : continuez au palier ${stats.tier + 1} ou rejouez la même seed.` : ended ? 'Partie terminée. Consultez votre bilan ou rejouez la même seed.' : 'Réorganisez votre défense avant de lancer la suivante.'}`
               : status.text}</span>
           </div>
           <button type="button" className="route-toggle" aria-pressed={showRoute} onClick={() => setShowRoute(!showRoute)}>
@@ -382,7 +430,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             </div>
             <output className="gold-balance" aria-label="Or disponible">{stats.gold} or</output>
           </div>
-          <p className="panel-hint" role="status">{locked ? ended ? 'Partie terminée. Rejouez pour construire.' : 'Construction disponible entre les vagues' : 'Préparez votre défense, puis lancez la prochaine vague.'}</p>
+          <p className="panel-hint" role="status">{locked ? tierCleared ? 'Palier terminé. Continuez au palier suivant pour construire.' : ended ? 'Partie terminée. Rejouez pour construire.' : 'Construction et shop disponibles entre les vagues' : 'Préparez votre défense, puis lancez la prochaine vague.'}</p>
           <div id="construction-panel" role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
             <div className="tool-picker" role="group" aria-label="Outil de construction">
               <button type="button" className="select-tool" aria-pressed={constructionTool === 'select' && !moving} onClick={() => chooseConstructionTool('select')}>
@@ -395,7 +443,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             </div>
             <p className="structure-counts">
               <span className={counts.walls >= LIMITS.walls ? 'full' : undefined}>Murs <b>{counts.walls} / {LIMITS.walls}</b></span>
-              <span className={counts.towers >= LIMITS.towers ? 'full' : undefined}>Tours <b>{counts.towers} / {LIMITS.towers}</b></span>
+              <span className={counts.towers >= stats.towerLimit ? 'full' : undefined}>Tours <b>{counts.towers} / {stats.towerLimit}</b></span>
             </p>
             <div className="tower-picker" role="group" aria-label="Type de tour">
               {TOWER_KINDS.map((kind) => {
@@ -421,12 +469,30 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             </div>
             <p className="panel-hint">L’outil reste actif après une pose · Échap pour revenir à la sélection. Retirer ou clic droit · Mur +{ECONOMY.wallRefund} or · Tour +{TOWER_REFUND} or (améliorations non remboursées).</p>
           </div>
-          <div id="skill-panel" role="tabpanel" aria-labelledby="skill-tab" hidden={toolTab !== 'skill'}>
-            <button className="secondary skill-action" type="button" disabled={locked} aria-pressed={rockToolSelected}
-              onClick={() => setRockToolSelected(!rockToolSelected)}>
-              Démolir une ruine <span className="build-cost">{ECONOMY.rockRemovalCost} or</span>
-            </button>
-            <p className="panel-hint">{rockToolSelected ? 'Sélectionnez la ruine à démolir sur la carte.' : 'Activez ce skill pour cibler une ruine sur la carte.'}</p>
+          <div id="shop-panel" role="tabpanel" aria-labelledby="shop-tab" hidden={toolTab !== 'shop'}>
+            <div className="shop-list" role="group" aria-label="Articles du shop">
+              <button className="secondary shop-action" type="button" disabled={locked} aria-pressed={rockToolSelected}
+                onClick={() => setRockToolSelected(!rockToolSelected)}>
+                <span className="shop-copy">
+                  <strong>Démolir une ruine</strong>
+                  <small>Sans limite · ciblez la ruine sur la carte</small>
+                </span>
+                <span className="build-cost">{ECONOMY.rockRemovalCost} or</span>
+              </button>
+              <button className="secondary shop-action" type="button" disabled={world.previewBuy('towerSlot') !== 'ok'} onClick={buyTowerSlot}>
+                <span className="shop-copy">
+                  <strong>Emplacement de tour</strong>
+                  <small>Tours max {stats.towerLimit}{stats.shopStock.towerSlot > 0 && ` → ${stats.towerLimit + 1}`}</small>
+                  <small className={stats.shopStock.towerSlot === 0 ? 'sold-out' : undefined}>
+                    {stats.shopStock.towerSlot === 0 ? 'Épuisé jusqu’au prochain palier' : `Stock ${stats.shopStock.towerSlot} / ${SHOP.towerSlot.stock} sur ce palier`}
+                  </small>
+                </span>
+                <span className="build-cost">{SHOP.towerSlot.cost} or</span>
+              </button>
+            </div>
+            <p className="panel-hint">{rockToolSelected
+              ? 'Sélectionnez la ruine à démolir sur la carte.'
+              : `Shop ouvert entre les vagues. Chaque palier remet le stock d’emplacements à ${SHOP.towerSlot.stock}, sans cumul.`}</p>
           </div>
           <div className="route-stat"><span>Longueur du trajet</span><strong>{distance} <small>cases</small></strong>
             {distance !== baseDistance && <span className="route-delta">{distance > baseDistance ? '+' : ''}{distance - baseDistance}</span>}
@@ -567,17 +633,18 @@ function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: 
           <div><dt>Sorties</dt><dd>{stats.waveTally.exits}</dd></div>
           <div><dt>Bilan vies</dt><dd>{signed(stats.waveTally.livesGained - stats.waveTally.livesLost)}</dd></div>
         </dl>}
+        {stats.tier > 1 && <p className="wave-tier">Palier {stats.tier} : PV des monstres {hpFactorLabel(stats.tier)}, réapparitions comprises.</p>}
         <p className="wave-rewards">+{ECONOMY.waveReward} or par vague terminée, aucune prime d’or par élimination.</p>
         <ol className="wave-list" aria-label="Programme des vagues">
           {WAVES.map((wave, index) => {
             const inProgress = waveInProgress && stats.wave === index + 1;
-            const done = index < stats.completed;
+            const done = index < tierCompleted(stats);
             return (
               <li className={`wave-option${done ? ' is-done' : ''}`} key={index} aria-current={inProgress ? 'step' : undefined}>
                 <span className="wave-number">{done ? '✓' : index + 1}</span>
                 <span className="wave-description">
                   <strong>{wave.groups.map(group => `${groupLabel(group)} × ${group.count}`).join(' + ')}</strong>
-                  {wave.groups.map((group, g) => <small key={g}>{groupLabel(group)} : {groupStats(group)}</small>)}
+                  {wave.groups.map((group, g) => <small key={g}>{groupLabel(group)} : {groupStats(group, stats.tier)}</small>)}
                 </span>
               </li>
             );

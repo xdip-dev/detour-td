@@ -7,9 +7,19 @@ export const MAP_CHECKPOINTS = { minCount: 3, maxCount: 6, minDistance: 3 } as c
 // Monsters without an explicit `lives` value are worth `defaultMonsterLives`.
 // Each respawn multiplies the monster's maximum health by `respawnHpGrowth`, so farming
 // the same monster for lives gets harder every time.
-export const GAME = { startingLives: 200, defaultMonsterLives: 1, respawnHpGrowth: 1.4 } as const;
+export const GAME = { startingLives: 20, defaultMonsterLives: 1, respawnHpGrowth: 1.4 } as const;
 
 export const SIMULATION = { tickRate: 30 } as const;
+
+// Paliers: once every wave is cleared, the run may go on to the next palier, which plays the
+// same waves in the same order with tougher monsters. There is no last palier. On palier n
+// (from 1), every monster starts with its health × hpGrowth^(n − 1), compounded like respawns.
+export const TIERS = { hpGrowth: 1.33 } as const;
+
+/** Health factor of every monster on a palier: 1 on the first, × `hpGrowth` on each next one. */
+export function tierHpFactor(tier: number): number {
+  return TIERS.hpGrowth ** (tier - 1);
+}
 
 export const ECONOMY = {
   startingGold: 30,
@@ -37,8 +47,20 @@ export const TOWERS = {
 
 export type TowerKind = keyof typeof TOWERS;
 
-/** Structures standing on the map at once. Moving one does not count against the limit. */
+/**
+ * Structures standing on the map at once. Moving one does not count against the limit.
+ * Tower slots bought in the shop raise the tower limit for the rest of the run.
+ */
 export const LIMITS = { walls: 15, towers: 5 } as const;
+
+// Items bought in the shop between waves (rock demolition is priced in ECONOMY, without
+// stock). Each palier restocks an item to `stock`: what was not bought is not carried over.
+export const SHOP = {
+  // +1 to the tower limit.
+  towerSlot: { cost: 80, stock: 1 },
+} as const;
+
+export type ShopItem = keyof typeof SHOP;
 
 // Each tower has two independent upgrade tracks with no cap. The n-th level (from 0) costs
 // ceil(baseCost × costGrowth^n). Damage stays an integer for now.
