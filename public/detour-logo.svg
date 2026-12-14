@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 48" role="img" aria-label="Detour TD">
+  <title>Detour TD</title>
+  <style>
+    .ink { fill: #13263f; }
+    .tower { fill: #ef9f27; }
+    text { font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif; font-size: 32px; font-weight: 800; letter-spacing: -0.03em; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #f4f7fa; }
+      .tower { fill: #ffb547; }
+    }
+  </style>
+  <text class="ink" x="49" y="40" text-anchor="end">De</text>
+  <path class="tower" transform="translate(52 6)" d="M0 0h6v7H0zm10 0h6v7h-6zm10 0h6v7h-6zM0 7h26v7H0zm8 7h10v20H8z"/>
+  <text class="ink" x="80.5" y="40">our</text>
+</svg>

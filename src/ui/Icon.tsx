@@ -1,5 +1,4 @@
 const paths = {
-  maze: 'M8 19H4V5h16v14h-5V10h-5v5h2',
   grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
   route: 'M3 18h5V6h8v8h5m-3-3 3 3-3 3',
   random: 'M3 7h3c5 0 5 10 10 10h5m-3-3 3 3-3 3M3 17h3c2 0 3-2 4-4m3-4c1-1 2-2 3-2h5m-3-3 3 3-3 3',

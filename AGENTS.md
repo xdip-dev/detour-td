@@ -5,4 +5,4 @@
 - Use typed commands for gameplay and keep balance values in configuration. Use a seeded PRNG for map generation and bump the generator version if a change alters existing seeds.
 - Cover gameplay and generation invariants with headless Vitest tests. Run `npm test` and `npm run build` before handing off gameplay changes.
 - Use simple, replaceable visuals and keep dependencies small. Do not add backend or multiplayer infrastructure for P0.
-- Never commit secrets or local environment files. Keep project documentation versioned.
+- Never commit secrets or local environment files.

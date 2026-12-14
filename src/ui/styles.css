@@ -211,9 +211,11 @@ body {
   border-bottom: 1px solid var(--border);
   background: var(--sunken);
 }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.brand h1 { font-size: 1.3rem; line-height: 1; letter-spacing: -.04em; font-weight: 850; white-space: nowrap; }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; background: var(--chalk); color: var(--page); flex: none; }
+/* Provisional logotype: chalk letters, amber tower standing in for the T. */
+.brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; line-height: 1; }
+.wordmark { color: var(--chalk); font-size: 1.55rem; font-weight: 850; letter-spacing: -.03em; }
+.wordmark-tower { width: .81em; height: 1.06em; margin: 0 .07em 0 .1em; color: var(--amber); }
+.brand-suffix { padding: 3px 5px; border: 1px solid var(--amber-line); border-radius: 4px; color: var(--amber); font: 750 .68rem/1 var(--mono); letter-spacing: .08em; }
 
 .seed-form { display: flex; align-items: center; gap: 6px; }
 .seed-form label { margin-right: 2px; }

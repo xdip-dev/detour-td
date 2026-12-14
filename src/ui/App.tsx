@@ -8,6 +8,7 @@ import { generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
 import type { EditResult, RunStats, StructureView, WaveTally } from '../game/world';
 import { Icon } from './Icon';
+import { Logo } from './Logo';
 import { MazeBoard } from './MazeBoard';
 import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
 
@@ -319,10 +320,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   return (
     <div className="app-shell">
       <header className="top-bar">
-        <div className="brand" aria-label="Dynamic TD">
-          <span className="brand-mark"><Icon name="maze" size={20} /></span>
-          <h1>Le labyrinthe</h1>
-        </div>
+        <Logo />
         <form className="seed-form" onSubmit={generate} aria-label="Génération de la carte">
           <label htmlFor="seed">Seed</label>
           <input disabled={waveInProgress} id="seed" type="text" value={draft} maxLength={SEED_LIMIT} spellCheck={false} autoComplete="off" onChange={(event) => setDraft(event.target.value)} />
