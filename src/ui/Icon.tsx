@@ -2,6 +2,7 @@
 const paths = {
   route: 'M1 12h3V3h8v6h1V7h1v1h1v1h1v2h-1v1h-1v1h-1v-2h-3V5H6v9H1z',
   random: 'M1 2h10v2h2v2h2v8H5v-2H3v-2H1z M3 4v6h8V4z M5 5h2v2H5z M8 7h2v2H8z',
+  daily: 'M4 1h2v2h4V1h2v2h3v12H1V3h3z M3 7v6h10V7z M5 9h3v3H5z',
   link: 'M7 1h7v1h1v7h-2v2h-3V9h2V7h1V3H9v1H7v2H5V3h2zM1 7h2V5h3v2H4v2H3v4h4v-1h2v-2h2v3H9v2H2v-1H1zM5 9h2V7h2V5h2v2H9v2H7v2H5z',
   remove: 'M3 4h3V2h4v2h3v2H3z M4 7h8v7H4z M6 8v5h1V8z M9 8v5h1V8z',
   play: 'M3 1h2v1h2v2h3v2h3v1h2v2h-2v1h-3v2H7v2H5v1H3z',

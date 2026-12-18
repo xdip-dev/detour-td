@@ -10,7 +10,6 @@ export interface Point {
 
 export interface MazeMap extends GridSize {
   readonly seed: string;
-  readonly version: number;
   readonly terrain: ReadonlySet<number>;
   readonly spawn: number;
   readonly checkpoints: readonly number[];

@@ -8,7 +8,7 @@ import type { Monster } from '../src/game/monster';
 import { MazeWorld } from '../src/game/world';
 
 function map(length = 80): MazeMap {
-  return { width: length, height: 3, seed: 'test', version: 1, terrain: new Set([length * 3 - 1]),
+  return { width: length, height: 3, seed: 'test', terrain: new Set([length * 3 - 1]),
     spawn: 0, checkpoints: [length - 3, length - 2, length - 1], exit: length * 2 - 1 };
 }
 // Rule tests play waves of their own, so rebalancing the game's WAVES never breaks them;

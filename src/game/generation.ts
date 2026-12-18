@@ -1,4 +1,4 @@
-import { GENERATOR_VERSION, MAP_CHECKPOINTS, MAP_SIZE } from './config';
+import { MAP_CHECKPOINTS, MAP_RUINS, MAP_SIZE } from './config';
 import { cellAt, neighbors } from './grid';
 import type { GridSize, MazeMap, Point } from './grid';
 
@@ -8,7 +8,7 @@ export function generateMap(seed: string, size: GridSize = MAP_SIZE): MazeMap {
     throw new RangeError('A map needs at least 14 × 10 cells.');
   }
 
-  const random = seededRandom(`${GENERATOR_VERSION}:${seed}`);
+  const random = seededRandom(seed);
   const pick = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const band = (length: number, fraction: number) => Math.round((length - 1) * fraction);
   const spawn = { x: 1, y: pick(band(height, 0.46), height - 3) };
@@ -33,9 +33,9 @@ export function generateMap(seed: string, size: GridSize = MAP_SIZE): MazeMap {
   const waypoints = [spawn, ...checkpoints, exit];
 
   const terrain = new Set<number>();
-  for (let i = 0; i < Math.floor(width * height * 0.052); i++) {
+  for (let i = 0; i < Math.floor(width * height * MAP_RUINS.clustersPerCell); i++) {
     let cell = cellAt(size, pick(1, width - 2), pick(1, height - 2));
-    const clusterSize = pick(2, 6);
+    const clusterSize = pick(MAP_RUINS.minClusterSize, MAP_RUINS.maxClusterSize);
     for (let n = 0; n < clusterSize; n++) {
       terrain.add(cell);
       const adjacent = neighbors(size, cell);
@@ -59,12 +59,18 @@ export function generateMap(seed: string, size: GridSize = MAP_SIZE): MazeMap {
     width,
     height,
     seed,
-    version: GENERATOR_VERSION,
     terrain,
     spawn: cellAt(size, spawn.x, spawn.y),
     checkpoints: checkpoints.map(({ x, y }) => cellAt(size, x, y)),
     exit: cellAt(size, exit.x, exit.y),
   };
+}
+
+/** Seed shared by everyone playing on the same calendar day (local time), as DDMMYY. */
+export function dailySeed(date: Date): string {
+  return [date.getDate(), date.getMonth() + 1, date.getFullYear() % 100]
+    .map((part) => String(part).padStart(2, '0'))
+    .join('');
 }
 
 function seededRandom(seed: string): () => number {

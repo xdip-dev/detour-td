@@ -81,7 +81,6 @@ h1, h2, p { margin: 0; }
 .tool-panel { padding: 14px; }
 .tool-panel + .tool-panel { border-top: 1px solid var(--border); }
 .panel-heading { margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
-.version-tag { color: var(--dim); border: 1px solid var(--border); padding: 3px 5px; }
 form label { color: var(--muted); font-size: .77rem; font-weight: 700; }
 .seed-form input {
   min-width: 0;
@@ -202,9 +201,8 @@ body {
 .seed-form label { margin-right: 2px; }
 .seed-form input { width: 15ch; height: 36px; }
 .seed-form button { min-height: 36px; }
-.seed-form .icon-btn { width: 36px; padding: 0; }
+.seed-form .icon-btn { padding: 0 10px; gap: 6px; white-space: nowrap; }
 .seed-form .generate { padding: 0 14px; }
-.version-tag { font: 700 .64rem/1 var(--mono); color: var(--dim); }
 
 .workbench {
   flex: 1;
@@ -359,6 +357,8 @@ body {
   .app-shell { --gutter: 16px; }
   .top-bar { height: auto; flex-wrap: wrap; padding-block: 10px; }
   .seed-form { flex-wrap: wrap; }
+  .seed-form .icon-btn { width: 36px; padding: 0; }
+  .seed-form .btn-label { display: none; }
   .workbench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "board" "rail"; }
   .build-rail { position: static; max-height: none; }
 
@@ -542,7 +542,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .command-bar { container-type: normal; }
   .seed-form, .wave-controls { width: 100%; gap: 4px; }
   .seed-form input { flex: 1; width: 0; }
-  .version-tag { display: none; }
   .wave-controls .launch { flex: 1 1 100%; margin-top: 4px; }
   .speed-controls { margin-left: auto; }
   .speed-controls button { min-width: 26px; padding: 0 3px; }

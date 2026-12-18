@@ -7,7 +7,7 @@ import { MazeWorld } from '../src/game/world';
 
 // Three rows: the route runs along row 0, rows 1 and 2 are free to build on.
 function map(length = 80): MazeMap {
-  return { width: length, height: 3, seed: 'test', version: 1, terrain: new Set([length * 3 - 1]),
+  return { width: length, height: 3, seed: 'test', terrain: new Set([length * 3 - 1]),
     spawn: 0, checkpoints: [length - 3, length - 2, length - 1], exit: length * 2 - 1 };
 }
 const ROW_2 = 160;

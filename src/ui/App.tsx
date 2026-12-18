@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import { cellPoint } from '../game/grid';
-import { DEFAULT_SEED, ECONOMY, GAME, GENERATOR_VERSION, LIMITS, MODIFIERS, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
+import { DEFAULT_SEED, ECONOMY, GAME, LIMITS, MODIFIERS, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
 import type { ModifierId, ModifierRef, MonsterSpec, SpeciesId, TowerKind, UpgradeTrack } from '../game/config';
 import { monsterStats, resolveModifier } from '../game/monster';
-import { generateMap } from '../game/generation';
+import { dailySeed, generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
 import type { EditResult, RunStats, StructureView, WaveTally } from '../game/world';
 import { Icon } from './Icon';
@@ -110,19 +110,12 @@ type ConstructionTool = Exclude<BuildTool, 'break-rock' | 'move'>;
 function seedLink(seed: string): URL {
   const url = new URL(window.location.href);
   url.searchParams.set('seed', seed);
-  url.searchParams.set('v', String(GENERATOR_VERSION));
   return url;
 }
 
 function initialSession() {
   const params = new URL(window.location.href).searchParams;
-  const version = params.get('v');
-  const supported = version === null || version === String(GENERATOR_VERSION);
-  return {
-    seed: supported ? params.get('seed')?.trim().slice(0, SEED_LIMIT) || DEFAULT_SEED : DEFAULT_SEED,
-    serial: 0,
-    hint: supported ? DEFAULT_HINT : 'Ce lien utilise une version inconnue du générateur. La carte de départ est affichée.',
-  };
+  return { seed: params.get('seed')?.trim().slice(0, SEED_LIMIT) || DEFAULT_SEED, serial: 0 };
 }
 
 export function App() {
@@ -130,13 +123,13 @@ export function App() {
 
   function generate(seed: string) {
     window.history.replaceState(null, '', seedLink(seed));
-    setSession((previous) => ({ seed, serial: previous.serial + 1, hint: DEFAULT_HINT }));
+    setSession((previous) => ({ seed, serial: previous.serial + 1 }));
   }
 
-  return <Workbench key={session.serial} seed={session.seed} hint={session.hint} onGenerate={generate} />;
+  return <Workbench key={session.serial} seed={session.seed} onGenerate={generate} />;
 }
 
-function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onGenerate: (seed: string) => void }) {
+function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: string) => void }) {
   const [world] = useState(() => new MazeWorld(generateMap(seed)));
   const [draft, setDraft] = useState(seed);
   const [toolTab, setToolTab] = useState<ToolTab>('construction');
@@ -148,7 +141,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState<CombatSpeed>(1);
   const [stats, setStats] = useState(() => world.stats());
-  const [status, setStatus] = useState({ text: hint, invalid: hint !== DEFAULT_HINT });
+  const [status, setStatus] = useState({ text: DEFAULT_HINT, invalid: false });
   const [baseDistance] = useState(world.navigation.distance);
   const distance = world.navigation.distance;
   const { map } = world;
@@ -190,6 +183,11 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
     if (waveInProgress) return;
     const [value] = crypto.getRandomValues(new Uint32Array(1));
     onGenerate(`LAB-${value.toString(36).toUpperCase().padStart(7, '0')}`);
+  }
+
+  function loadDailySeed() {
+    if (waveInProgress) return;
+    onGenerate(dailySeed(new Date()));
   }
 
   async function copySeed() {
@@ -337,10 +335,10 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
         <form className="seed-form" onSubmit={generate} aria-label="Génération de la carte">
           <label htmlFor="seed">Seed</label>
           <input disabled={waveInProgress} id="seed" type="text" value={draft} maxLength={SEED_LIMIT} spellCheck={false} autoComplete="off" onChange={(event) => setDraft(event.target.value)} />
-          <button type="button" className="icon-btn" onClick={randomSeed} disabled={waveInProgress} title="Seed aléatoire" aria-label="Seed aléatoire"><Icon name="random" /></button>
-          <button type="button" className="icon-btn" onClick={copySeed} title="Copier le lien de la carte" aria-label="Copier le lien de la carte"><Icon name="link" /></button>
+          <button type="button" className="icon-btn" onClick={randomSeed} disabled={waveInProgress} title="Seed aléatoire" aria-label="Seed aléatoire"><Icon name="random" /><span className="btn-label">Aléatoire</span></button>
+          <button type="button" className="icon-btn" onClick={loadDailySeed} disabled={waveInProgress} title="Seed du jour" aria-label="Seed du jour"><Icon name="daily" /><span className="btn-label">Du jour</span></button>
+          <button type="button" className="icon-btn" onClick={copySeed} title="Copier le lien de la carte" aria-label="Copier le lien de la carte"><Icon name="link" /><span className="btn-label">Copier le lien</span></button>
           <button className="secondary generate" type="submit" disabled={waveInProgress}>Générer</button>
-          <span className="version-tag" title="Version du générateur">v{map.version}</span>
         </form>
       </header>
 

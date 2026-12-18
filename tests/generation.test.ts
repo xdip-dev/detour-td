@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GENERATOR_VERSION, MAP_SIZE } from '../src/game/config';
-import { generateMap } from '../src/game/generation';
+import { MAP_SIZE } from '../src/game/config';
+import { dailySeed, generateMap } from '../src/game/generation';
 import { cellPoint, itinerary, neighbors } from '../src/game/grid';
 import { buildNavigation } from '../src/game/navigation';
 
@@ -8,10 +8,9 @@ const generationSampleCount = 2_000;
 const generationSizes = [{ width: 14, height: 10 }, { width: 24, height: 18 }, { width: 32, height: 22 }];
 
 describe('generation', () => {
-  it('reproduces the same terrain and ordered waypoints for a seed and version', () => {
+  it('reproduces the same terrain and ordered waypoints for a seed', () => {
     const [size] = generationSizes;
     const map = generateMap('LIME-018', size);
-    expect(map.version).toBe(GENERATOR_VERSION);
     expect(generateMap('LIME-018')).toMatchObject(MAP_SIZE);
     expect(generateMap('LIME-018', size)).toEqual(map);
     const otherMaps = ['LIME-019', 'δ ☀'].map(seed => generateMap(seed, size));
@@ -62,5 +61,11 @@ describe('generation', () => {
       });
     }
     quadrantsByIndex.forEach(quadrants => expect(quadrants.size).toBe(4));
+  });
+
+  it('derives the daily seed from the calendar date as DDMMYY', () => {
+    expect(dailySeed(new Date(2026, 0, 5))).toBe('050126');
+    expect(dailySeed(new Date(2026, 11, 18, 0, 0))).toBe('181226');
+    expect(dailySeed(new Date(2026, 11, 18, 23, 59))).toBe('181226');
   });
 });

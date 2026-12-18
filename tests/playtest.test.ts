@@ -3,11 +3,10 @@ import { ECONOMY, GAME, LIMITS, upgradeCost, WAVES, waveSchedule } from '../src/
 import { monsterStats } from '../src/game/monster';
 import type { TowerKind, UpgradeTrack } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
+import { neighbors } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
 
-// Candidate cells next to the route on the default seed. Placement only depends on the map, so the
-// list survives balance changes; it must be updated only if the generator changes this seed.
-const BUILD_ORDER: readonly (readonly [number, TowerKind])[] = [[248, 'long'], [229, 'freeze'], [204, 'short'], [228, 'dual'], [249, 'long']];
+const BUILD_ORDER: readonly TowerKind[] = ['long', 'freeze', 'short', 'dual', 'long'];
 const TRACKS: readonly UpgradeTrack[] = ['damage', 'speed'];
 
 /**
@@ -18,7 +17,11 @@ const TRACKS: readonly UpgradeTrack[] = ['damage', 'speed'];
  */
 it('plays the default seed to the end with consistent gold, lives, damage and upgrade bookkeeping', () => {
   const world = new MazeWorld(generateMap('LIME-019'));
-  const plan = BUILD_ORDER.slice(0, LIMITS.towers);
+  // Cells beside the route but not on it, so the plan follows the map whatever the generator does.
+  const route = new Set(world.navigation.routes.flat());
+  const sites = [...new Set([...route].flatMap(cell => neighbors(world.map, cell)))]
+    .filter(cell => !route.has(cell) && world.preview('place', cell, 'long') === 'ok');
+  const plan = BUILD_ORDER.slice(0, LIMITS.towers).map((tower, i) => [sites[i], tower] as const);
   const built: number[] = [];
   const levels = new Map<number, Record<UpgradeTrack, number>>();
   let spent = 0;

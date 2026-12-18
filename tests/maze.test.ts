@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ECONOMY, GENERATOR_VERSION, TOWER_REFUND, WAVES } from '../src/game/config';
+import { ECONOMY, TOWER_REFUND, WAVES } from '../src/game/config';
 import { cellAt } from '../src/game/grid';
 import type { MazeMap } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
@@ -48,7 +48,6 @@ function fixture(...rows: string[]): MazeMap {
     width: rows[0].length,
     height: rows.length,
     seed: 'fixture',
-    version: GENERATOR_VERSION,
     terrain: new Set(Array.from(cells.matchAll(/#/g), (match) => match.index)),
     spawn: cells.indexOf('S'),
     checkpoints: ['1', '2', '3'].map((character) => cells.indexOf(character)),

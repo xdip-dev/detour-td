@@ -1,7 +1,10 @@
 export const MAP_SIZE = { width: 24, height: 18 };
-export const GENERATOR_VERSION = 2;
 export const DEFAULT_SEED = 'LIME-019';
 export const MAP_CHECKPOINTS = { minCount: 3, maxCount: 6, minDistance: 3 } as const;
+// Ruins are scattered in clusters: `clustersPerCell` × map area clusters, each a random walk of
+// minClusterSize to maxClusterSize steps. Clusters may overlap, and routes between waypoints are
+// carved out afterwards. More ruins means fewer walls needed to close a passage.
+export const MAP_RUINS = { clustersPerCell: 0.095, minClusterSize: 2, maxClusterSize: 6 } as const;
 
 // A kill returns the monster's lives and it respawns in place; an exit costs the same lives.
 // Monsters without an explicit `lives` value are worth `defaultMonsterLives`.
@@ -39,10 +42,10 @@ export function calculateTowerRefund(cost: number, rate: number): number {
 export const TOWER_REFUND = calculateTowerRefund(ECONOMY.towerCost, ECONOMY.towerRefundRate);
 
 export const TOWERS = {
-  short: { damage: 3, range: 1.5, shotsPerSecond: 1.5 },
-  freeze: { damage: 1, range: 3, targets: 1, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
+  short: { damage: 3, range: 1.5, shotsPerSecond: 1 },
+  freeze: { damage: 2, range: 3, targets: 1, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
   dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
-  long: { damage: 5, range: 5, targets: 1, shotsPerSecond: 1 },
+  long: { damage: 6, range: 6, targets: 1, shotsPerSecond: 1 },
 } as const;
 
 export type TowerKind = keyof typeof TOWERS;
