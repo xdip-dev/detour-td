@@ -22,6 +22,11 @@ const MONSTER_STYLE: Record<SpeciesId, { color: number; size: number; crown?: nu
   brute: { color: 0xff8a8a, size: 11 },
   boss: { color: 0xff4f6d, size: 14, crown: 0xffd166 },
 };
+// Species drawn from a sheet in public/: one walk cycle facing right, in a single row of
+// square frames (any count). Species without a sheet, or whose file fails to load, keep the drawn body.
+const MONSTER_SHEETS: Partial<Record<SpeciesId, string>> = { fast: 'sprites/fast.png' };
+const SHEET_FRAME = 32;
+const WALK_CYCLE_TICKS = 12;
 const ELITE_CROWN = 0xc3ced9;
 const SHOT_TICKS = 8;
 // Kill marker: a small fading ring and a rising "+N" (about 0.4 s at ×1), distinct from shots, blasts and exits.
@@ -58,6 +63,7 @@ export function mountMaze(
     private floor!: Phaser.GameObjects.Graphics;
     private paths!: Phaser.GameObjects.Graphics;
     private tokens!: Phaser.GameObjects.Graphics;
+    private bodies!: Phaser.GameObjects.Layer;
     private actors!: Phaser.GameObjects.Graphics;
     private combat!: Phaser.GameObjects.Graphics;
     private outline!: Phaser.GameObjects.Graphics;
@@ -73,11 +79,21 @@ export function mountMaze(
     private floats: { label: Phaser.GameObjects.Text; y: number; rise: number; createdAt: number; expiresAt: number }[] = [];
     private flashes = new Map<number, number>();
     private shots: { shot: Shot; expiresAt: number }[] = [];
+    private sprites = new Map<number, Phaser.GameObjects.Sprite>();
+    private spareSprites: Phaser.GameObjects.Sprite[] = [];
+
+    preload(): void {
+      for (const [species, url] of Object.entries(MONSTER_SHEETS)) {
+        this.load.spritesheet(species, url, { frameWidth: SHEET_FRAME, frameHeight: SHEET_FRAME });
+      }
+    }
 
     create(): void {
       this.floor = this.add.graphics();
       this.paths = this.add.graphics();
       this.tokens = this.add.graphics();
+      // Sprite bodies sit under `actors`, which draws their health bars and overlays.
+      this.bodies = this.add.layer();
       this.actors = this.add.graphics();
       this.combat = this.add.graphics();
       this.outline = this.add.graphics();
@@ -117,6 +133,7 @@ export function mountMaze(
         this.outcomes = [];
         this.clearFloats();
         this.flashes.clear();
+        this.releaseSprites();
         this.combat.clear();
       }
       let stepped = false;
@@ -253,28 +270,67 @@ export function mountMaze(
 
     private drawEnemies(alpha: number): void {
       const g = this.actors.clear();
-      for (const enemy of world.enemyViews(alpha)) {
+      const enemies = world.enemyViews(alpha);
+      this.releaseSprites(new Set(enemies.map(enemy => enemy.id)));
+      for (const enemy of enemies) {
         const x = Math.round(enemy.x * TILE + HALF);
         const y = Math.round(enemy.y * TILE + HALF);
         const { color, size, crown } = MONSTER_STYLE[enemy.species];
         if (enemy.slowed) g.lineStyle(2, 0xbfe6ff, 0.9).strokeCircle(x, y, size + 5);
         // Armored monsters wear a steel outline.
         if (enemy.armor > 0) g.lineStyle(2, 0xd8dee6, 0.95).strokeRect(x - size - 2, y - 8, size * 2 + 4, 15);
-        g.fillStyle(0x0b1a2c, 0.6).fillRect(x - size, y + 3, size * 2, 6);
-        g.fillStyle(color).fillRect(x - size, y - 6, size * 2, 11).fillRect(x - size + 3, y - 8, size * 2 - 6, 3);
-        g.fillStyle(0x13263f).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
+        const sprite = this.placeSprite(enemy.id, enemy.species, x, y, alpha);
+        if (!sprite) {
+          g.fillStyle(0x0b1a2c, 0.6).fillRect(x - size, y + 3, size * 2, 6);
+          g.fillStyle(color).fillRect(x - size, y - 6, size * 2, 11).fillRect(x - size + 3, y - 8, size * 2 - 6, 3);
+          g.fillStyle(0x13263f).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
+        }
         g.fillStyle(0x0b1a2c).fillRect(x - size - 1, y - 13, size * 2 + 2, 4);
         const hpWidth = Math.ceil(size * 2 * enemy.hp / enemy.maxHp);
         g.fillStyle(0xf4f7fa).fillRect(x - size, y - 12, hpWidth, 2);
         // A crowned species (the boss's gold) keeps its own; elites otherwise wear silver.
         const crownColor = crown ?? (enemy.modifiers.includes('elite') ? ELITE_CROWN : undefined);
         if (crownColor !== undefined) drawCrown(g, x, y - 14, crownColor);
-        // A respawned monster blinks white for a moment to show it starts over.
+        // A respawned monster blinks for a moment to show it starts over: white, or faded for
+        // a sprite (the canvas renderer cannot tint).
         const flash = this.flashes.get(enemy.id);
         if (flash !== undefined) {
           if (flash <= this.elapsedTicks) this.flashes.delete(enemy.id);
+          else if (sprite) sprite.setAlpha(1 - 0.7 * (flash - this.elapsedTicks) / FLASH_TICKS);
           else g.fillStyle(0xffffff, 0.6 * (flash - this.elapsedTicks) / FLASH_TICKS).fillRect(x - size, y - 8, size * 2, 13);
         }
+      }
+    }
+
+    /**
+     * Places the sprite of a monster, if its species has a sheet. The walk frame comes from
+     * simulation time, so it follows the combat speed and freezes with the pause.
+     */
+    private placeSprite(id: number, species: SpeciesId, x: number, y: number, alpha: number): Phaser.GameObjects.Sprite | undefined {
+      if (!MONSTER_SHEETS[species] || !this.textures.exists(species)) return undefined;
+      let sprite = this.sprites.get(id);
+      if (!sprite) {
+        sprite = this.spareSprites.pop();
+        if (!sprite) {
+          sprite = new Phaser.GameObjects.Sprite(this, x, y, species);
+          this.bodies.add(sprite);
+        }
+        sprite.setTexture(species).setFlipX(false).setVisible(true).setX(x);
+        this.sprites.set(id, sprite);
+      }
+      // Vertical moves keep the last side faced.
+      if (x !== sprite.x) sprite.setFlipX(x < sprite.x);
+      const frames = sprite.texture.frameTotal - 1; // Phaser counts the whole image as a frame.
+      const cycle = (this.elapsedTicks + alpha) / WALK_CYCLE_TICKS;
+      return sprite.setPosition(x, y).setAlpha(1).setFrame(Math.floor(cycle * frames + id) % frames);
+    }
+
+    /** Hides the sprites of monsters that left the map, kept for the next ones. */
+    private releaseSprites(active?: ReadonlySet<number>): void {
+      for (const [id, sprite] of this.sprites) {
+        if (active?.has(id)) continue;
+        this.sprites.delete(id);
+        this.spareSprites.push(sprite.setVisible(false));
       }
     }
 
