@@ -1,25 +1,36 @@
+// Orthogonal silhouettes on a 16 px grid, shared by the toolbar and the HUD.
 const paths = {
-  grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
-  route: 'M3 18h5V6h8v8h5m-3-3 3 3-3 3',
-  random: 'M3 7h3c5 0 5 10 10 10h5m-3-3 3 3-3 3M3 17h3c2 0 3-2 4-4m3-4c1-1 2-2 3-2h5m-3-3 3 3-3 3',
-  link: 'M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 6a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
-  block: 'M4 4h16v16H4zM4 9h16M4 15h16M9 4v5m6 0v6m-6 0v5',
-  remove: 'm4 13 9-9a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-9 9H9l-5-5a1 1 0 0 1 0-2zm4-4 7 7m-4 4h10',
-  play: 'm8 5 12 7-12 7z',
-  pause: 'M9 5H6v14h3zm9 0h-3v14h3z',
-  restart: 'M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.2 7',
-  arrow: 'M4 12h15m-6-6 6 6-6 6',
-  table: 'M4 5h16v14H4zM4 10h16M4 15h16M10 10v9',
-  chevron: 'm6 9 6 6 6-6',
-  close: 'M6 6l12 12M18 6 6 18',
-  hint:'M12 11v5m0-8h.01M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z',
+  route: 'M1 12h3V3h8v6h1V7h1v1h1v1h1v2h-1v1h-1v1h-1v-2h-3V5H6v9H1z',
+  random: 'M1 2h10v2h2v2h2v8H5v-2H3v-2H1z M3 4v6h8V4z M5 5h2v2H5z M8 7h2v2H8z',
+  link: 'M7 1h7v1h1v7h-2v2h-3V9h2V7h1V3H9v1H7v2H5V3h2zM1 7h2V5h3v2H4v2H3v4h4v-1h2v-2h2v3H9v2H2v-1H1zM5 9h2V7h2V5h2v2H9v2H7v2H5z',
+  remove: 'M3 4h3V2h4v2h3v2H3z M4 7h8v7H4z M6 8v5h1V8z M9 8v5h1V8z',
+  play: 'M3 1h2v1h2v2h3v2h3v1h2v2h-2v1h-3v2H7v2H5v1H3z',
+  pause: 'M3 2h4v12H3z M9 2h4v12H9z',
+  restart: 'M1 2h2v2h2V2h7v2h2v2h1v6h-2v2h-2v1H5v-2H3v-2h2v1h6v-2h1V6h-2V5H6v1H5v1h2v2H1z',
+  table: 'M1 8h3v6H1z M6 2h3v12H6z M11 5h3v9h-3z',
+  chevron: 'M1 5h3v2h3v2h2V7h3V5h3v3h-2v2h-3v2H6v-2H3V8H1z',
+  close: 'M2 2h3v2h2v2h2V4h2V2h3v3h-2v2h-2v2h2v2h2v3h-3v-2H9v-2H7v2H5v2H2v-3h2V9h2V7H4V5H2z',
+  hint: 'M4 1h8v2h2v2h1v6h-1v2h-2v2H4v-2H2v-2H1V5h1V3h2z M7 4v2h2V4z M7 7v5h2V7z',
+  cursor: 'M2 1h2v2h3v2h3v2h3v2H9v2h2v3H8v-2H6v-2H5v2H2z',
+  flag: 'M2 1h2v1h10v2h-2v3h2v2H4v6H2z',
+  crown: 'M1 4h2v2h2v2h1V5h1V3h2v2h1v3h1V6h2V4h2v7H1z M1 12h14v2H1z',
+  heart: 'M2 2h4v1h1v1h2V3h1V2h4v2h2v5h-2v2h-2v2h-2v2H6v-2H4v-2H2V9H0V4h2z',
+  coin: 'M5 1h6v1h2v2h2v8h-2v2h-2v1H5v-1H3v-2H1V4h2V2h2z',
 } as const;
 
-export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
+export function Icon({ name, size = 16 }: { name: keyof typeof paths; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor"
+      fillRule="evenodd" shapeRendering="crispEdges" aria-hidden="true">
       <path d={paths[name]} />
+      {name === 'heart' && <>
+        <path fill="#ffb5a2" d="M2 4h4v2H4v2H2z" />
+        <path fill="#b7335d" d="M14 5h2v4h-2v2h-2v2h-2v2H6v-2H4v-2h6V9h2V7h2z" />
+      </>}
+      {name === 'coin' && <>
+        <path fill="#ce6728" d="M13 4h2v8h-2v2h-2v1H5v-1H3v-2h8v-2h2z M7 5h2v6H7z" />
+        <path fill="#fff5a9" d="M5 2h6v2H5v2H3V4h2z" />
+      </>}
     </svg>
   );
 }

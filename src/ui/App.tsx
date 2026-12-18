@@ -17,6 +17,10 @@ function TerrainIcon({ type }: { type: 'wall' | 'ruin' }) {
   return <img className="terrain-icon" src={type === 'wall' ? WALL_SPRITE : RUIN_SPRITES[0]} alt="" draggable={false} />;
 }
 
+function MonsterIcon({ species }: { species: SpeciesId }) {
+  return <span className="monster-icon" aria-hidden="true" style={{ backgroundImage: `url(sprites/${species}.png)` }} />;
+}
+
 function TowerIcon({ kind }: { kind: TowerKind }) {
   return <img className="tower-icon" src={towerSpriteUrl(kind)} alt="" draggable={false} />;
 }
@@ -340,20 +344,20 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
         </form>
       </header>
 
-      <main className="workbench">
+      <main className="workbench" style={{ '--map-ratio': map.width / map.height } as CSSProperties}>
       <section className="board-panel" aria-labelledby="map-title">
         <h2 id="map-title" className="sr-only">Carte du labyrinthe, {map.width} × {map.height} cases</h2>
         <div className="command-bar">
           <div className="session-hud" aria-live="polite">
             <span className={`phase-chip phase-${stats.phase}${paused && waveInProgress ? ' is-paused' : ''}`}>{phaseLabel}</span>
-            <span className="hud-stat tier" title={`PV des monstres ${hpFactorLabel(stats.tier)}`}>Palier <b>{stats.tier}</b>
+            <span className="hud-stat tier" title={`PV des monstres ${hpFactorLabel(stats.tier)}`}><Icon name="crown" /> Palier <b>{stats.tier}</b>
               {stats.tier > 1 && <small>PV {hpFactorLabel(stats.tier)}</small>}</span>
-            <span className="hud-stat"><b>{stats.lives}</b> vies</span>
-            <span className="hud-stat gold"><b>{stats.gold}</b> or</span>
-            <span className="hud-stat"><b>{stats.phase === 'preparation' ? Math.min(stats.wave + 1, WAVES.length) : stats.wave}</b>/{WAVES.length} vagues</span>
+            <span className="hud-stat lives"><Icon name="heart" /><b>{stats.lives}</b> vies</span>
+            <span className="hud-stat gold"><Icon name="coin" /><b>{stats.gold}</b> or</span>
+            <span className="hud-stat waves"><Icon name="flag" /><b>{stats.phase === 'preparation' ? Math.min(stats.wave + 1, WAVES.length) : stats.wave}</b>/{WAVES.length} vagues</span>
             {waveInProgress
-              ? <span className="hud-stat"><b>{stats.active + stats.waiting}</b> restants</span>
-              : nextWave && !ended && <span className="hud-stat"><b>{waveSchedule(nextWave).length}</b> à venir</span>}
+              ? <span className="hud-stat"><MonsterIcon species="standard" /><b>{stats.active + stats.waiting}</b> restants</span>
+              : nextWave && !ended && <span className="hud-stat"><MonsterIcon species="standard" /><b>{waveSchedule(nextWave).length}</b> à venir</span>}
           </div>
           <div className="wave-controls">
             <StatsDialog world={world} wave={stats.wave} waveInProgress={waveInProgress}
@@ -373,14 +377,14 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           </div>
         </div>
         <p className="sr-only" id="grid-instructions">Utilisez les flèches pour choisir une case, puis Entrée pour appliquer l’outil sélectionné.</p>
-        <div className="board-stage" style={{ '--map-ratio': map.width / map.height } as CSSProperties}>
+        <div className="board-stage">
           <MazeBoard speed={speed} locked={locked} world={world} tool={tool} selected={inspected ? selected : null} showRoute={showRoute} paused={paused} onEdit={edit} onStats={setStats} />
           {selectedPoint && !moving && <Inspector world={world} structure={inspected} cell={selected} locked={locked} moving={moving} wave={stats.wave} waveInProgress={waveInProgress}
             anchor={{ x: selectedPoint.x, y: selectedPoint.y, width: map.width, height: map.height }}
             onClose={() => { setSelected(null); setMoving(false); }}
             onUpgrade={upgrade} onMove={startMove} onSell={() => selected !== null && edit('remove', selected)} />}
           {ended && <section className="result-panel" aria-label={tierCleared ? `Bilan du palier ${stats.tier}` : 'Bilan final'}>
-            <h2>{tierCleared ? `Palier ${stats.tier} terminé !` : 'Défaite'}</h2>
+            <h2><img className="terrain-icon" src={tierCleared ? MARKER_SPRITES.checkpoint : MARKER_SPRITES.exit} alt="" />{tierCleared ? `Palier ${stats.tier} terminé !` : 'Défaite'}</h2>
             <dl className="result-stats">
               <div><dt>Palier</dt><dd>{stats.tier}{stats.tier > 1 && <small> (PV {hpFactorLabel(stats.tier)})</small>}</dd></div>
               <div><dt>Vagues terminées</dt><dd>{tierCompleted(stats)} / {WAVES.length}{stats.tier > 1 && <small> ({stats.completed} au total)</small>}</dd></div>
@@ -417,10 +421,10 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           <li><img className="terrain-icon" src={MARKER_SPRITES.exit} alt="" /> Sortie</li>
           <li><TerrainIcon type="ruin" /> Ruine</li>
           <li><TerrainIcon type="wall" /> Mur</li>
-          <li><span className="legend-tower" /> Tour</li>
-          <li><span className="legend-enemy">··</span> Monstre</li>
-          <li><span className="legend-elite" /> Élite</li>
-          <li><span className="legend-boss" /> Boss</li>
+          <li><TowerIcon kind="dual" /> Tour</li>
+          <li><MonsterIcon species="standard" /> Monstre</li>
+          <li><Icon name="crown" /> Élite</li>
+          <li><MonsterIcon species="boss" /> Boss</li>
         </ul>
       </section>
 
@@ -435,13 +439,13 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
                 </button>
               ))}
             </div>
-            <output className="gold-balance" aria-label="Or disponible">{stats.gold} or</output>
+            <output className="gold-balance" aria-label="Or disponible"><Icon name="coin" />{stats.gold}</output>
           </div>
-          <p className="panel-hint" role="status">{locked ? tierCleared ? 'Palier terminé. Continuez au palier suivant pour construire.' : ended ? 'Partie terminée. Rejouez pour construire.' : 'Construction et shop disponibles entre les vagues' : 'Préparez votre défense, puis lancez la prochaine vague.'}</p>
+          <p className="panel-hint" role="status">{locked ? tierCleared ? 'Palier terminé. Continuez au palier suivant pour construire.' : ended ? 'Partie terminée. Rejouez pour construire.' : 'Construction et shop disponibles entre les vagues' : 'Préparez votre défense avant la vague.'}</p>
           <div id="construction-panel" role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
             <div className="tool-picker" role="group" aria-label="Outil de construction">
               <button type="button" className="select-tool" aria-pressed={constructionTool === 'select' && !moving} onClick={() => chooseConstructionTool('select')}>
-                Sélection <kbd>Échap</kbd>
+                <Icon name="cursor" /> Sélection <kbd>Échap</kbd>
               </button>
               <button type="button" disabled={locked} aria-pressed={constructionTool === 'place'} onClick={() => chooseConstructionTool('place')}>
                 <TerrainIcon type="wall" /> Mur <span className="build-cost">{ECONOMY.wallCost} or</span>
@@ -460,16 +464,15 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
                     onClick={() => chooseConstructionTool(kind)}>
                     <TowerIcon kind={kind} />
                     <span className="tower-copy">
-                      <strong>{TOWER_LABELS[kind]}</strong>
+                      <strong>{TOWER_LABELS[kind]}<span className="build-cost"><Icon name="coin" size={14} />{ECONOMY.towerCost} or</span></strong>
                       <small>
-                        {format.format(tower.range)} cases · {tower.damage} dégâts ·{' '}
+                        {format.format(tower.range)} cases · {plural(tower.damage, 'dégât')} ·{' '}
                         {'targets' in tower && <>{tower.targets} {tower.targets > 1 ? 'cibles' : 'cible'} · </>}
                         {format.format(tower.shotsPerSecond)} tir/s
                       </small>
-                      {kind === 'freeze' && <small>Ralentit de {TOWERS.freeze.slowFraction * 100} % pendant {TOWERS.freeze.slowSeconds} s, sans cumul</small>}
-                      {kind === 'short' && <small>Explosion centrée sur la tour, toutes les cibles à portée</small>}
+                      {kind === 'freeze' && <small>−{TOWERS.freeze.slowFraction * 100} % de vitesse, {TOWERS.freeze.slowSeconds} s · non cumulable</small>}
+                      {kind === 'short' && <small>Touche toutes les cibles à portée</small>}
                     </span>
-                    <span className="build-cost">{ECONOMY.towerCost} or</span>
                   </button>
                 );
               })}
@@ -502,7 +505,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
               ? 'Sélectionnez la ruine à démolir sur la carte.'
               : `Shop ouvert entre les vagues. Chaque palier remet le stock d’emplacements à ${SHOP.towerSlot.stock}, sans cumul.`}</p>
           </div>
-          <div className="route-stat"><span>Longueur du trajet</span><strong>{distance} <small>cases</small></strong>
+          <div className="route-stat"><Icon name="route" /><span>Longueur du trajet</span><strong>{distance} <small>cases</small></strong>
             {distance !== baseDistance && <span className="route-delta">{distance > baseDistance ? '+' : ''}{distance - baseDistance}</span>}
           </div>
         </section>
@@ -652,7 +655,7 @@ function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: 
                 <span className="wave-number">{done ? '✓' : index + 1}</span>
                 <span className="wave-description">
                   <strong>{wave.groups.map(group => `${groupLabel(group)} × ${group.count}`).join(' + ')}</strong>
-                  {wave.groups.map((group, g) => <small key={g}>{groupLabel(group)} : {groupStats(group, stats.tier)}</small>)}
+                  {wave.groups.map((group, g) => <small key={g}><MonsterIcon species={group.species} />{groupLabel(group)} : {groupStats(group, stats.tier)}</small>)}
                 </span>
               </li>
             );
