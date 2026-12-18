@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
-import { SIMULATION, TOWERS } from '../game/config';
-import type { SpeciesId, TowerKind } from '../game/config';
+import { drawShot, SHOT_TICKS } from './shotEffects';
+import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from './structureSprites';
+import { SIMULATION, SPECIES, TOWERS } from '../game/config';
+import type { ArchetypeId, SpeciesId, TowerKind } from '../game/config';
 import { cellPoint, itinerary } from '../game/grid';
 import type { Point } from '../game/grid';
 import type { CombatOutcome, EditTool, MazeWorld, RunStats, Shot } from '../game/world';
@@ -8,29 +10,26 @@ import type { CombatOutcome, EditTool, MazeWorld, RunStats, Shot } from '../game
 const TILE = 32;
 const HALF = TILE / 2;
 const TICK_MS = 1000 / SIMULATION.tickRate;
-// Plan d'architecte: chalk pastels on blueprint blue.
+const FLOOR = 'sprites/floor.png';
 const SEGMENT_COLORS = [0xf4f7fa, 0x9fe7d9, 0xffd48a, 0xf7b7c8];
 const MARKERS = { spawn: 0x7fe0d0, checkpoint: 0xf4f7fa, exit: 0xff6b5e };
 const TOWER_COLORS: Record<TowerKind, number> = { freeze: 0xbfe6ff, short: 0xff8a5c, dual: 0x7fe0d0, long: 0xc9b3ff };
 // Each species has its own body, and may wear its own crown. Overlays then show its
 // modifiers (elite), final stats (armor) and state (slow).
-const MONSTER_STYLE: Record<SpeciesId, { color: number; size: number; crown?: number }> = {
-  heavy: { color: 0xb59cff, size: 10 },
-  standard: { color: 0xffc27a, size: 8 },
-  fast: { color: 0x9bf0a6, size: 6 },
-  tank: { color: 0x8fb3c9, size: 10 },
-  brute: { color: 0xff8a8a, size: 11 },
-  boss: { color: 0xff4f6d, size: 14, crown: 0xffd166 },
+const MONSTER_STYLE: Record<SpeciesId, { color: number; size: number; cycleTicks: number; crown?: number }> = {
+  heavy: { color: 0xb59cff, size: 10, cycleTicks: 24 },
+  standard: { color: 0xffc27a, size: 8, cycleTicks: 16 },
+  fast: { color: 0x9bf0a6, size: 6, cycleTicks: 12 },
+  tank: { color: 0x8fb3c9, size: 10, cycleTicks: 16 },
+  brute: { color: 0xff8a8a, size: 11, cycleTicks: 16 },
+  boss: { color: 0xff4f6d, size: 14, cycleTicks: 24, crown: 0xffd166 },
 };
-// Species drawn from a sheet in public/: one walk cycle facing right, in a single row of
-// square frames (any count). Species without a sheet, or whose file fails to load, keep the drawn body.
-const MONSTER_SHEETS: Partial<Record<SpeciesId, string>> = { fast: 'sprites/fast.png' };
+// Each species uses one row of right-facing square frames in public/sprites.
 const SHEET_FRAME = 32;
-const WALK_CYCLE_TICKS = 12;
 const ELITE_CROWN = 0xc3ced9;
-const SHOT_TICKS = 8;
-// Kill marker: a small fading ring and a rising "+N" (about 0.4 s at ×1), distinct from shots, blasts and exits.
-const KILL_TICKS = 12;
+const DEATH_SHEETS: Record<ArchetypeId, string> = { walker: 'sprites/death-walker.png' };
+const DEATH_FRAME = 48;
+const KILL_TICKS = 15;
 const KILL_COLOR = 0x9fe7d9;
 const EXIT_TICKS = 18;
 const FLASH_TICKS = 6;
@@ -61,8 +60,8 @@ export function mountMaze(
 
   class MazeScene extends Phaser.Scene {
     private floor!: Phaser.GameObjects.Graphics;
+    private structures!: Phaser.GameObjects.Container;
     private paths!: Phaser.GameObjects.Graphics;
-    private tokens!: Phaser.GameObjects.Graphics;
     private bodies!: Phaser.GameObjects.Layer;
     private actors!: Phaser.GameObjects.Graphics;
     private combat!: Phaser.GameObjects.Graphics;
@@ -75,49 +74,63 @@ export function mountMaze(
     private stats = world.stats();
     private accumulator = 0;
     private elapsedTicks = 0;
-    private outcomes: (CombatOutcome & { expiresAt: number })[] = [];
+    private outcomes: (CombatOutcome & { expiresAt: number; death?: Phaser.GameObjects.Image })[] = [];
     private floats: { label: Phaser.GameObjects.Text; y: number; rise: number; createdAt: number; expiresAt: number }[] = [];
     private flashes = new Map<number, number>();
-    private shots: { shot: Shot; expiresAt: number }[] = [];
+    private shots: { shot: Shot; barrel: number; expiresAt: number }[] = [];
     private sprites = new Map<number, Phaser.GameObjects.Sprite>();
     private spareSprites: Phaser.GameObjects.Sprite[] = [];
 
     preload(): void {
-      for (const [species, url] of Object.entries(MONSTER_SHEETS)) {
-        this.load.spritesheet(species, url, { frameWidth: SHEET_FRAME, frameHeight: SHEET_FRAME });
+      const towers = (Object.keys(TOWERS) as TowerKind[]).map(towerSpriteUrl);
+      for (const url of [FLOOR, ...Object.values(MARKER_SPRITES), WALL_SPRITE, ...RUIN_SPRITES, ...towers]) {
+        this.load.image(url, url);
+      }
+      for (const url of Object.values(DEATH_SHEETS)) {
+        this.load.spritesheet(url, url, { frameWidth: DEATH_FRAME, frameHeight: DEATH_FRAME });
+      }
+      for (const species of Object.keys(MONSTER_STYLE)) {
+        this.load.spritesheet(species, `sprites/${species}.png`, { frameWidth: SHEET_FRAME, frameHeight: SHEET_FRAME });
       }
     }
 
     create(): void {
+      if (this.textures.exists(FLOOR)) {
+        this.add.tileSprite(0, 0, map.width * TILE, map.height * TILE, FLOOR).setOrigin(0);
+      } else {
+        const grid = this.add.graphics().fillStyle(0x303954);
+        for (let y = 0; y < map.height; y++) {
+          for (let x = 0; x < map.width; x++) grid.fillRect(x * TILE + 1, y * TILE + 1, TILE - 1, TILE - 1);
+        }
+      }
       this.floor = this.add.graphics();
+      this.structures = this.add.container();
       this.paths = this.add.graphics();
-      this.tokens = this.add.graphics();
+      this.drawMarkers();
       // Sprite bodies sit under `actors`, which draws their health bars and overlays.
       this.bodies = this.add.layer();
       this.actors = this.add.graphics();
       this.combat = this.add.graphics();
       this.outline = this.add.graphics();
+    }
 
+    private drawMarkers(): void {
       for (const [i, cell] of points.entries()) {
         const { x, y } = this.center(cell);
-        const color = i === 0 ? MARKERS.spawn : i === points.length - 1 ? MARKERS.exit : MARKERS.checkpoint;
-        this.drawMarker(x, y, color);
-        if (i === 0 || i === points.length - 1) {
-          const g = this.tokens;
-          if (i === 0) {
-            g.fillStyle(0x0f2e2a).fillRect(x - 6, y - 5, 4, 10);
-            g.fillTriangle(x - 1, y - 6, x + 6, y, x - 1, y + 6);
-          } else {
-            g.fillStyle(0x3d1512).fillRect(x - 6, y - 6, 3, 12).fillRect(x + 3, y - 6, 3, 12);
-            g.fillRect(x - 3, y - 6, 6, 3).fillRect(x - 3, y + 3, 6, 3);
-          }
-        } else {
-          this.add.text(x, y - 1, String(i), {
+        const kind = i === 0 ? 'spawn' : i === points.length - 1 ? 'exit' : 'checkpoint';
+        const texture = MARKER_SPRITES[kind];
+        const loaded = this.textures.exists(texture);
+        if (loaded) this.add.image(x, y, texture);
+        else this.add.graphics().fillStyle(MARKERS[kind]).fillRect(x - 11, y - 11, 22, 22);
+
+        if (kind === 'checkpoint' || !loaded) {
+          const label = kind === 'spawn' ? '▶' : kind === 'exit' ? '□' : String(i);
+          this.add.text(x, y - 1, label, {
             fontFamily: 'monospace',
             fontSize: '15px',
             fontStyle: 'bold',
-            color: '#13263f',
-          }).setOrigin(0.5).setDepth(1);
+            color: '#241837',
+          }).setOrigin(0.5);
         }
       }
     }
@@ -130,6 +143,7 @@ export function mountMaze(
         this.accumulator = 0;
         this.elapsedTicks = 0;
         this.shots = [];
+        for (const effect of this.outcomes) effect.death?.destroy();
         this.outcomes = [];
         this.clearFloats();
         this.flashes.clear();
@@ -143,8 +157,10 @@ export function mountMaze(
           this.elapsedTicks++;
           const shots = world.step();
           for (const outcome of world.combatOutcomes) this.addOutcome(outcome);
-          for (const shot of shots) {
-            this.shots.push({ shot, expiresAt: this.elapsedTicks + SHOT_TICKS });
+          for (const [i, shot] of shots.entries()) {
+            // Targets from the same volley are consecutive, one per barrel.
+            const barrel = shots[i - 1]?.cell === shot.cell ? 1 : -1;
+            this.shots.push({ shot, barrel, expiresAt: this.elapsedTicks + SHOT_TICKS[shot.kind] });
           }
           this.accumulator -= TICK_MS;
           stepped = true;
@@ -178,9 +194,17 @@ export function mountMaze(
     private addOutcome(outcome: CombatOutcome): void {
       const kill = outcome.kind === 'kill';
       const ticks = kill ? KILL_TICKS : EXIT_TICKS;
-      this.outcomes.push({ ...outcome, expiresAt: this.elapsedTicks + ticks });
-      if (kill) this.flashes.set(outcome.enemy, this.elapsedTicks + FLASH_TICKS);
-      const x = outcome.point.x * TILE + HALF, y = outcome.point.y * TILE + HALF - (kill ? 14 : 18);
+      const x = Math.round(outcome.point.x * TILE + HALF);
+      const centerY = Math.round(outcome.point.y * TILE + HALF);
+      let death: Phaser.GameObjects.Image | undefined;
+      if (kill) {
+        this.flashes.set(outcome.enemy, this.elapsedTicks + FLASH_TICKS);
+        // Keep the death at the hit point while the respawned body continues along the route.
+        const url = DEATH_SHEETS[SPECIES[outcome.species].archetype];
+        if (this.textures.exists(url)) death = this.add.image(x, centerY, url, 0).setDepth(1);
+      }
+      this.outcomes.push({ ...outcome, expiresAt: this.elapsedTicks + ticks, death });
+      const y = centerY - (kill ? 14 : 18);
       const label = this.add.text(x, y, `${kill ? '+' : '−'}${outcome.lives}`, { ...FLOAT_STYLE, color: kill ? '#9fe7d9' : '#ff6b5e' })
         .setOrigin(0.5).setDepth(2);
       this.floats.push({ label, y, rise: kill ? 10 : 8, createdAt: this.elapsedTicks, expiresAt: this.elapsedTicks + ticks });
@@ -208,28 +232,34 @@ export function mountMaze(
       return { x: x * TILE + HALF, y: y * TILE + HALF };
     }
 
+    private drawStructure(texture: string, px: number, py: number): boolean {
+      if (!this.textures.exists(texture)) return false;
+      this.structures.add(new Phaser.GameObjects.Image(this, px + HALF, py + HALF, texture));
+      return true;
+    }
+
     private drawFloor(): void {
       const g = this.floor.clear();
+      this.structures.removeAll(true);
       const { terrain } = world.map;
       for (let y = 0; y < map.height; y++) {
         for (let x = 0; x < map.width; x++) {
           const cell = y * map.width + x;
           const px = x * TILE;
           const py = y * TILE;
-          const noise = (Math.imul(cell + 17, 0x45d9f3b) >>> 18) % 31;
-          // Blueprint paper: the canvas background shows through as grid lines, stronger every 6 cells.
-          g.fillStyle(0x1d3a5f).fillRect(px + 1, py + 1, TILE - 1, TILE - 1);
-          if (x % 6 === 0) g.fillStyle(0x3b5f8c, 0.55).fillRect(px, py, 1, TILE);
-          if (y % 6 === 0) g.fillStyle(0x3b5f8c, 0.55).fillRect(px, py, TILE, 1);
-
           if (terrain.has(cell)) {
-            drawRock(g, px, py, noise);
+            const noise = Math.imul(cell + 17, 0x45d9f3b) >>> 18;
+            const texture = RUIN_SPRITES[noise % RUIN_SPRITES.length];
+            if (!this.drawStructure(texture, px, py)) drawRock(g, px, py, noise % 31);
           } else if (world.obstacles.has(cell)) {
             const structure = world.structureAt(cell);
             if (structure?.type === 'tower') {
-              drawTower(g, px + HALF, py + HALF, structure.kind);
+              if (!this.drawStructure(towerSpriteUrl(structure.kind), px, py)) {
+                drawFallbackTower(g, px + HALF, py + HALF, structure.kind);
+              }
+              // Tower sprites leave the bottom four rows transparent for the upgrade pips.
               drawLevels(g, px, py, structure.levels.damage, structure.levels.speed);
-            } else drawWall(g, px, py);
+            } else if (!this.drawStructure(WALL_SPRITE, px, py)) drawWall(g, px, py);
           }
         }
       }
@@ -260,14 +290,6 @@ export function mountMaze(
       });
     }
 
-    private drawMarker(x: number, y: number, color: number): void {
-      const g = this.tokens;
-      g.fillStyle(color, 0.16).fillRect(x - 15, y - 15, 30, 30);
-      g.fillStyle(0x0b1a2c, 0.75).fillRect(x - 11, y - 8, 24, 22);
-      g.fillStyle(color).fillRect(x - 9, y - 11, 18, 22).fillRect(x - 11, y - 9, 22, 18);
-      g.fillStyle(0xffffff, 0.36).fillRect(x - 8, y - 10, 16, 2);
-    }
-
     private drawEnemies(alpha: number): void {
       const g = this.actors.clear();
       const enemies = world.enemyViews(alpha);
@@ -278,7 +300,10 @@ export function mountMaze(
         const { color, size, crown } = MONSTER_STYLE[enemy.species];
         if (enemy.slowed) g.lineStyle(2, 0xbfe6ff, 0.9).strokeCircle(x, y, size + 5);
         // Armored monsters wear a steel outline.
-        if (enemy.armor > 0) g.lineStyle(2, 0xd8dee6, 0.95).strokeRect(x - size - 2, y - 8, size * 2 + 4, 15);
+        if (enemy.armor > 0) {
+          const halfWidth = Math.min(HALF - 1, size + 3);
+          g.lineStyle(2, 0xd8dee6, 0.95).strokeRect(x - halfWidth, y - 8, halfWidth * 2, size + 11);
+        }
         const sprite = this.placeSprite(enemy.id, enemy.species, x, y, alpha);
         if (!sprite) {
           g.fillStyle(0x0b1a2c, 0.6).fillRect(x - size, y + 3, size * 2, 6);
@@ -307,7 +332,7 @@ export function mountMaze(
      * simulation time, so it follows the combat speed and freezes with the pause.
      */
     private placeSprite(id: number, species: SpeciesId, x: number, y: number, alpha: number): Phaser.GameObjects.Sprite | undefined {
-      if (!MONSTER_SHEETS[species] || !this.textures.exists(species)) return undefined;
+      if (!this.textures.exists(species)) return undefined;
       let sprite = this.sprites.get(id);
       if (!sprite) {
         sprite = this.spareSprites.pop();
@@ -321,7 +346,7 @@ export function mountMaze(
       // Vertical moves keep the last side faced.
       if (x !== sprite.x) sprite.setFlipX(x < sprite.x);
       const frames = sprite.texture.frameTotal - 1; // Phaser counts the whole image as a frame.
-      const cycle = (this.elapsedTicks + alpha) / WALK_CYCLE_TICKS;
+      const cycle = (this.elapsedTicks + alpha) / MONSTER_STYLE[species].cycleTicks;
       return sprite.setPosition(x, y).setAlpha(1).setFrame(Math.floor(cycle * frames + id) % frames);
     }
 
@@ -336,32 +361,32 @@ export function mountMaze(
 
     private drawShots(): void {
       const g = this.combat.clear();
-      this.outcomes = this.outcomes.filter(effect => effect.expiresAt > this.elapsedTicks);
+      const now = this.elapsedTicks + this.accumulator / TICK_MS;
+      this.outcomes = this.outcomes.filter(effect => {
+        if (effect.expiresAt > this.elapsedTicks) return true;
+        effect.death?.destroy();
+        return false;
+      });
       for (const effect of this.outcomes) {
         const x = effect.point.x * TILE + HALF, y = effect.point.y * TILE + HALF;
         if (effect.kind === 'exit') {
           g.lineStyle(3, 0xff6b5e, (effect.expiresAt - this.elapsedTicks) / EXIT_TICKS).strokeRect(x - 14, y - 14, 28, 28);
         } else {
-          const t = 1 - (effect.expiresAt - this.elapsedTicks) / KILL_TICKS;
-          g.lineStyle(1.5, KILL_COLOR, 0.7 * (1 - t)).strokeCircle(x, y, 5 + 8 * t);
+          const t = 1 - (effect.expiresAt - now) / KILL_TICKS;
+          if (effect.death) {
+            const frames = effect.death.texture.frameTotal - 1;
+            effect.death.setFrame(Math.floor(t * frames));
+          } else {
+            g.lineStyle(1.5, KILL_COLOR, 0.7 * (1 - t)).strokeCircle(x, y, 5 + 8 * t);
+          }
         }
       }
       this.shots = this.shots.filter(({ expiresAt }) => expiresAt > this.elapsedTicks);
-      for (const { shot, expiresAt } of this.shots) {
-        const from = this.center(shot.cell);
+      for (const { shot, barrel, expiresAt } of this.shots) {
         const x = Math.round(shot.target.x * TILE + HALF);
         const y = Math.round(shot.target.y * TILE + HALF);
-        const alpha = (expiresAt - this.elapsedTicks) / SHOT_TICKS;
-        const color = TOWER_COLORS[shot.kind];
-        if (shot.kind === 'short') {
-          const radius = TOWERS.short.range * TILE;
-          g.fillStyle(color, alpha * 0.2).fillCircle(x, y, radius);
-          g.lineStyle(2, color, alpha).strokeCircle(x, y, radius);
-        } else {
-          g.lineStyle(5, color, alpha * 0.36).lineBetween(from.x, from.y, x, y);
-          g.lineStyle(2, color, alpha).lineBetween(from.x, from.y, x, y);
-        }
-        g.fillStyle(0xffffff, alpha).fillRect(x - 2, y - 2, 4, 4);
+        const t = 1 - (expiresAt - now) / SHOT_TICKS[shot.kind];
+        drawShot(g, shot.kind, this.center(shot.cell), { x, y }, t, barrel, TOWERS.short.range * TILE);
       }
     }
 
@@ -438,7 +463,7 @@ export function mountMaze(
     parent,
     width: map.width * TILE,
     height: map.height * TILE,
-    backgroundColor: '#2a4b76',
+    backgroundColor: '#20273e',
     pixelArt: true,
     banner: false,
     audio: { noAudio: true },
@@ -457,7 +482,7 @@ function drawCrown(g: Phaser.GameObjects.Graphics, x: number, bottom: number, co
     .fillRect(x + 4, bottom - 6, 2, 3);
 }
 
-function drawTower(g: Phaser.GameObjects.Graphics, x: number, y: number, kind: TowerKind): void {
+function drawFallbackTower(g: Phaser.GameObjects.Graphics, x: number, y: number, kind: TowerKind): void {
   const color = TOWER_COLORS[kind];
   g.fillStyle(0x0b1a2c, 0.8).fillRect(x - 13, y - 11, 26, 25);
   g.fillStyle(0x8fa9c9).fillRect(x - 11, y - 9, 22, 20);

@@ -182,7 +182,7 @@ describe('useful damage and tower roles', () => {
       world.step();
       expect(world.stats().lives - before.lives).toBe(livesOf(kind));
       expect(world.stats().waveTally.livesGained - before.waveTally.livesGained).toBe(livesOf(kind));
-      expect(world.combatOutcomes).toMatchObject([{ kind: 'kill', enemy: 100, lives: livesOf(kind) }]);
+      expect(world.combatOutcomes).toMatchObject([{ kind: 'kill', enemy: 100, species: kind, lives: livesOf(kind) }]);
       expect(world.enemyViews()).toMatchObject([{ id: 100, hp: respawnHp(SPECIES[kind].hp, 1) }]);
     }
   });
@@ -239,7 +239,7 @@ describe('useful damage and tower roles', () => {
     expect(respawned).toMatchObject({ id: 100, hp: respawnHp(SPECIES[PLAIN].hp, 1), deaths: 1, cell: 1, nextCell: 2, nextCheckpoint: 0, slowedUntil: 0 });
     expect(world.enemyViews()[0].slowed).toBe(false);
     const { x, y } = world.enemyViews(1)[0];
-    expect(world.combatOutcomes).toEqual([{ kind: 'kill', point: { x, y }, enemy: 100, lives: livesOf(PLAIN) }]);
+    expect(world.combatOutcomes).toEqual([{ kind: 'kill', point: { x, y }, enemy: 100, species: PLAIN, lives: livesOf(PLAIN) }]);
     // It moves at base speed again.
     state(world).towers.clear(); world.step();
     expect(world.enemyViews()[0].x - x).toBeCloseTo(SPECIES[PLAIN].cellsPerSecond / SIMULATION.tickRate);

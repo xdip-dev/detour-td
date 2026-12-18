@@ -10,7 +10,16 @@ import type { EditResult, RunStats, StructureView, WaveTally } from '../game/wor
 import { Icon } from './Icon';
 import { Logo } from './Logo';
 import { MazeBoard } from './MazeBoard';
+import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from '../rendering/structureSprites';
 import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
+
+function TerrainIcon({ type }: { type: 'wall' | 'ruin' }) {
+  return <img className="terrain-icon" src={type === 'wall' ? WALL_SPRITE : RUIN_SPRITES[0]} alt="" draggable={false} />;
+}
+
+function TowerIcon({ kind }: { kind: TowerKind }) {
+  return <img className="tower-icon" src={towerSpriteUrl(kind)} alt="" draggable={false} />;
+}
 
 const SPEEDS: readonly CombatSpeed[] = [1, 2, 5, 10];
 
@@ -403,11 +412,11 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
           </button>
         </div>
         <ul className="legend" aria-label="Légende">
-          <li><span className="legend-spawn">▶</span> Départ</li>
-          <li><span className="legend-check">1</span> Balise</li>
-          <li><span className="legend-exit">□</span> Sortie</li>
-          <li><span className="legend-rock" /> Ruine</li>
-          <li><span className="legend-wall" /> Mur</li>
+          <li><img className="terrain-icon" src={MARKER_SPRITES.spawn} alt="" /> Départ</li>
+          <li><span className="legend-check"><img className="terrain-icon" src={MARKER_SPRITES.checkpoint} alt="" />1</span> Balise</li>
+          <li><img className="terrain-icon" src={MARKER_SPRITES.exit} alt="" /> Sortie</li>
+          <li><TerrainIcon type="ruin" /> Ruine</li>
+          <li><TerrainIcon type="wall" /> Mur</li>
           <li><span className="legend-tower" /> Tour</li>
           <li><span className="legend-enemy">··</span> Monstre</li>
           <li><span className="legend-elite" /> Élite</li>
@@ -435,7 +444,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
                 Sélection <kbd>Échap</kbd>
               </button>
               <button type="button" disabled={locked} aria-pressed={constructionTool === 'place'} onClick={() => chooseConstructionTool('place')}>
-                <Icon name="block" size={16} /> Mur <span className="build-cost">{ECONOMY.wallCost} or</span>
+                <TerrainIcon type="wall" /> Mur <span className="build-cost">{ECONOMY.wallCost} or</span>
               </button>
               <button type="button" disabled={locked} aria-pressed={constructionTool === 'remove'} onClick={() => chooseConstructionTool('remove')}><Icon name="remove" size={16} /> Retirer</button>
             </div>
@@ -449,7 +458,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
                 return (
                   <button className={`tower-option tower-${kind}`} key={kind} type="button" disabled={locked} aria-pressed={constructionTool === kind}
                     onClick={() => chooseConstructionTool(kind)}>
-                    <span className="tower-swatch" />
+                    <TowerIcon kind={kind} />
                     <span className="tower-copy">
                       <strong>{TOWER_LABELS[kind]}</strong>
                       <small>
@@ -471,6 +480,7 @@ function Workbench({ seed, hint, onGenerate }: { seed: string; hint: string; onG
             <div className="shop-list" role="group" aria-label="Articles du shop">
               <button className="secondary shop-action" type="button" disabled={locked} aria-pressed={rockToolSelected}
                 onClick={() => setRockToolSelected(!rockToolSelected)}>
+                <TerrainIcon type="ruin" />
                 <span className="shop-copy">
                   <strong>Démolir une ruine</strong>
                   <small>Sans limite · ciblez la ruine sur la carte</small>
@@ -583,7 +593,7 @@ function StatsDialog({ world, wave, waveInProgress, onSelect }: { world: MazeWor
                       <tr key={tower.cell} className={`tower-${tower.kind}`}>
                         <th scope="row">
                           <button type="button" className="tower-row-select" onClick={() => { setOpen(false); onSelect(tower.cell); }}>
-                            <span className="tower-swatch" />{TOWER_LABELS[tower.kind]}
+                            <TowerIcon kind={tower.kind} />{TOWER_LABELS[tower.kind]}
                           </button>
                         </th>
                         <td className="cell-pos">{x + 1}, {y + 1}</td>
@@ -695,7 +705,7 @@ function Inspector({ world, structure, cell, locked, moving, wave, waveInProgres
   let title;
   let body;
   if (structure.type === 'wall') {
-    title = <h3 id="inspector-title" className="inspector-title">Mur</h3>;
+    title = <h3 id="inspector-title" className="inspector-title"><TerrainIcon type="wall" />Mur</h3>;
     body = <><p className="panel-hint">Bloque le passage sans attaquer.</p>{actions}</>;
   } else {
     const { kind, levels } = structure;
@@ -704,7 +714,7 @@ function Inspector({ world, structure, cell, locked, moving, wave, waveInProgres
       damage: towerStats(TOWERS[kind], { ...levels, damage: levels.damage + 1 }),
       speed: towerStats(TOWERS[kind], { ...levels, speed: levels.speed + 1 }),
     };
-    title = <h3 id="inspector-title" className={`inspector-title tower-${kind}`}><span className="tower-swatch" />{TOWER_LABELS[kind]}</h3>;
+    title = <h3 id="inspector-title" className={`inspector-title tower-${kind}`}><TowerIcon kind={kind} />{TOWER_LABELS[kind]}</h3>;
     body = (
       <>
         <dl className="damage-recap" aria-label="Dégâts infligés par cette tour">

@@ -66,6 +66,7 @@ export interface CombatOutcome {
   readonly kind: 'kill' | 'exit';
   readonly point: Point;
   readonly enemy: number;
+  readonly species: SpeciesId;
   /** Lives gained (kill) or lost (exit); an exit can cost less than the monster's value at low lives. */
   readonly lives: number;
 }
@@ -417,7 +418,7 @@ export class MazeWorld {
     this.lives += gained;
     this.livesGained += gained;
     this.tally = { ...this.tally, kills: this.tally.kills + 1, livesGained: this.tally.livesGained + gained };
-    this.outcomes.push({ kind: 'kill', point: position, enemy: enemy.id, lives: gained });
+    this.outcomes.push({ kind: 'kill', point: position, enemy: enemy.id, species: enemy.species, lives: gained });
   }
 
   private view(tower: Tower): TowerView {
@@ -534,7 +535,7 @@ export class MazeWorld {
         if (enemy.nextCheckpoint === this.nav.fields.length) {
           this.finished++;
           const lost = Math.min(this.lives, enemy.stats.lives);
-          this.outcomes.push({ kind: 'exit', point: cellPoint(this.map, this.map.exit), enemy: enemy.id, lives: lost });
+          this.outcomes.push({ kind: 'exit', point: cellPoint(this.map, this.map.exit), enemy: enemy.id, species: enemy.species, lives: lost });
           this.lives -= lost;
           this.livesLost += lost;
           this.tally = { ...this.tally, exits: this.tally.exits + 1, livesLost: this.tally.livesLost + lost };

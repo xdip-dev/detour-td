@@ -1,4 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <rect width="40" height="40" rx="9" fill="#13263f"/>
-  <path transform="translate(10 7) scale(.765)" d="M0 0h6v7H0zm10 0h6v7h-6zm10 0h6v7h-6zM0 7h26v7H0zm8 7h10v20H8z" fill="#ffb547"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges" role="img" aria-label="Detour TD">
+  <title>Detour TD</title>
+  <path fill="#10142b" d="M1 0h3v1H1zM6 0h4v1H6zM12 0h3v1H12zM0 1h1v5H0zM4 1h2v3H4zM10 1h2v3H10zM15 1h1v5H15zM1 6h1v1H1zM14 6h1v1H14zM2 7h1v1H2zM13 7h1v1H13zM3 8h1v5H3zM12 8h1v5H12zM5 10h6v1H5zM5 11h1v3H5zM10 11h1v3H10zM2 13h1v2H2zM13 13h1v2H13zM5 14h2v1H5zM9 14h2v1H9zM3 15h10v1H3z"/>
+  <path fill="#fff4a8" d="M1 1h1v1H1zM6 1h1v1H6zM9 1h1v1H9zM12 1h1v1H12zM4 8h1v1H4z"/>
+  <path fill="#ffda69" d="M2 1h2v1H2zM7 1h2v1H7zM13 1h2v1H13zM1 2h2v1H1zM6 2h3v1H6zM12 2h2v1H12zM1 4h13v1H1zM5 8h3v1H5zM4 9h4v1H4zM3 13h1v1H3z"/>
+  <path fill="#ffac39" d="M3 2h1v1H3zM9 2h1v1H9zM14 2h1v1H14zM1 3h3v1H1zM6 3h4v1H6zM12 3h3v1H12zM14 4h1v1H14zM1 5h13v1H1zM10 8h2v2H10zM4 10h1v1H4zM4 12h1v2H4zM11 13h1v1H11z"/>
+  <path fill="#e66e2f" d="M14 5h1v1H14zM2 6h2v1H2zM5 6h3v1H5zM9 6h3v1H9zM13 6h1v1H13zM9 8h1v2H9zM11 10h1v3H11zM4 11h1v1H4zM12 13h1v1H12zM3 14h2v1H3zM11 14h2v1H11z"/>
+  <path fill="#913944" d="M4 6h1v1H4zM8 6h1v1H8zM12 6h1v1H12zM3 7h10v1H3zM8 8h1v2H8z"/>
+  <path fill="#8effde" d="M6 11h4v1H6z"/>
+  <path fill="#11757b" d="M6 12h1v2H6zM9 12h1v2H9zM7 14h2v1H7z"/>
+  <path fill="#24caaa" d="M7 12h2v2H7z"/>
 </svg>
