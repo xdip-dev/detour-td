@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { cellAt, cellPoint } from '../game/grid';
 import type { MazeWorld, RunStats } from '../game/world';
+import { useTexts } from './i18n/LocaleProvider';
 import type { BoardControls, BuildTool, CombatSpeed } from '../rendering/mazeScene';
 
 interface Props {
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export function MazeBoard({ world, tool, selected, showRoute, paused, locked, speed, onEdit, onStats }: Props) {
+  const t = useTexts();
   const parent = useRef<HTMLDivElement>(null);
   const controls = useRef<BoardControls>({ hover: null, selected, tool, showRoute, paused, speed });
   const selection = useRef(0);
@@ -87,7 +89,7 @@ export function MazeBoard({ world, tool, selected, showRoute, paused, locked, sp
 
   return (
     <div className="maze-canvas" style={{ aspectRatio: `${map.width} / ${map.height}` }}
-      ref={parent} tabIndex={0} role="group" aria-label="Grille du labyrinthe" aria-describedby="grid-instructions"
+      ref={parent} tabIndex={0} role="group" aria-label={t.gridLabel} aria-describedby="grid-instructions"
       onKeyDown={handleKey} onFocus={() => {
         if (parent.current?.matches(':focus-visible')) hover(selection.current);
       }} onBlur={() => hover(null)}
@@ -99,7 +101,7 @@ export function MazeBoard({ world, tool, selected, showRoute, paused, locked, sp
         edit(event, 'remove');
       }}>
       {loading !== 'ready' && (
-        <p className="maze-loading" role="status">{loading === 'error' ? 'La carte ne se charge pas. Actualisez la page.' : 'Chargement de la carte…'}</p>
+        <p className="maze-loading" role="status">{loading === 'error' ? t.mapError : t.mapLoading}</p>
       )}
     </div>
   );

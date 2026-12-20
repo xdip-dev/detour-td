@@ -24,4 +24,4 @@ npm run build   # TypeScript strict et build de production dans dist/
 
 - `src/game` : simulation déterministe, sans dépendance au navigateur
 - `src/rendering` : affichage Phaser
-- `src/ui` : interface React
+- `src/ui` : interface React ; textes français et anglais dans `src/ui/i18n`

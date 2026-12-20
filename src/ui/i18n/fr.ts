@@ -1,0 +1,261 @@
+import type { ArchetypeId, ModifierId, SpeciesId, TowerKind, UpgradeTrack } from '../../game/config';
+import type { EditResult } from '../../game/world';
+import { numberFormats, signed } from './format';
+
+const formats = numberFormats('fr-FR');
+const { number, rate, percent } = formats;
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count > 1 ? 's' : ''}`;
+}
+
+/** French agrees with the number itself: 1,8 case/s but 2 cases/s. */
+function cellsPerSecond(value: number): string {
+  return `${rate(value)} case${value >= 2 ? 's' : ''}/s`;
+}
+
+export interface AbilityText {
+  readonly rule: string;
+  readonly tip: string;
+  /** The rule in a few words, once the monster is known. */
+  readonly reminder: string;
+  /** What the wave menu adds to the rule. */
+  readonly detail?: string;
+}
+
+/** Reference texts: every other language must provide the same entries (see `Texts`). */
+export const fr = {
+  ...formats,
+  language: 'Langue',
+
+  // Names
+  towers: { short: 'Explosion', dual: 'Multishot', long: 'Tir précis', freeze: 'Gel' } as Record<TowerKind, string>,
+  upgrades: { damage: 'Dégâts', speed: 'Cadence' } as Record<UpgradeTrack, string>,
+  toolTabs: { construction: 'Construction', shop: 'Shop' },
+  wall: 'Mur',
+  ruin: 'Ruine',
+  tower: 'Tour',
+  gold: (amount: number | string) => `${amount} or`,
+  hpFactor: (factor: number) => `PV ×${rate(factor)}`,
+
+  // Monsters
+  species: {
+    heavy: { one: 'Lourd', many: 'Lourds' },
+    standard: { one: 'Standard', many: 'Standards' },
+    fast: { one: 'Rapide', many: 'Rapides' },
+    tank: { one: 'Tank', many: 'Tanks' },
+    brute: { one: 'Brute', many: 'Brutes' },
+    boss: { one: 'Boss', many: 'Boss' },
+    charger: { one: 'Charger', many: 'Chargers' },
+    blinker: { one: 'Blinker', many: 'Blinkers' },
+  } as Record<SpeciesId, { one: string; many: string }>,
+  modifiers: { armored: 'blindés', elite: 'élites', swift: 'véloces' } as Record<ModifierId, string>,
+  monsterGroup: (species: string, modifiers: readonly string[]) => [species, ...modifiers].join(' '),
+  /** How each behavior is explained to the player; a walker needs no explanation. */
+  abilities: (blink: { cells: number; cooldownSeconds: number }): Record<Exclude<ArchetypeId, 'walker'>, AbilityText> => ({
+    charger: {
+      rule: 'Il accélère en ligne droite. Chaque virage lui fait perdre son élan.',
+      tip: 'Essayez de le faire tourner devant vos tours.',
+      reminder: 'Accélération en ligne droite',
+    },
+    blinker: {
+      rule: `S’il survit à un coup qui le blesse, il se téléporte jusqu’à ${blink.cells} cases plus loin sur le trajet. Recharge de ${number(blink.cooldownSeconds)} s.`,
+      tip: 'Couvrez sa zone d’arrivée avec une deuxième tour.',
+      reminder: 'Saut après un impact',
+      detail: 'Le saut s’arrête à la prochaine balise.',
+    },
+  }),
+  walkSpeed: cellsPerSecond,
+  blinkerSpeed: (speed: number) => `marche ${cellsPerSecond(speed)}`,
+  chargerSpeed: (from: number, to: number, perCell: number) => `${rate(from)} à ${cellsPerSecond(to)} (+${rate(perCell)} par case en ligne droite)`,
+  monsterHp: (hp: number) => `${hp} PV`,
+  monsterArmor: (armor: number) => `armure ${armor}`,
+  monsterLives: (lives: number) => plural(lives, 'vie'),
+  monsterLine: (name: string, stats: string) => `${name} : ${stats}`,
+  announcement: (wave: number) => `Annonce de la vague ${wave}`,
+  newMonster: 'Nouveau monstre',
+
+  // Feedback
+  defaultHint: 'Placez vos murs et vos tours, puis lancez la première vague.',
+  editFeedback: {
+    locked: 'Construction disponible entre les vagues.',
+    bounds: 'Cette case est hors de la carte.',
+    terrain: 'Cette case contient une ruine. Utilisez « Démolir une ruine » dans le Shop.',
+    'no-rock': 'Choisissez une case avec une ruine.',
+    waypoint: 'Le départ, les balises et la sortie doivent rester libres.',
+    occupied: 'Il y a déjà une construction sur cette case.',
+    empty: 'Il n’y a rien à retirer sur cette case.',
+    enemy: 'Un monstre occupe cette case ou s’y dirige.',
+    route: 'Cette construction couperait le trajet obligatoire.',
+    stranded: 'Cette construction coincerait un monstre déjà en route.',
+    gold: 'Vous n’avez pas assez d’or pour cette action.',
+    'no-tower': 'Seules les tours peuvent être améliorées.',
+    'sold-out': 'Déjà acheté sur ce palier : le stock revient au palier suivant.',
+  } as Record<Exclude<EditResult, 'ok' | 'limit'>, string>,
+  limitReached: (walls: number, towers: number) => `Limite atteinte : ${walls} murs et ${towers} tours au maximum. Déplacez ou retirez une construction, ou achetez un emplacement de tour dans le Shop.`,
+  seedMissing: 'Saisissez une seed ou tirez-en une au hasard.',
+  linkCopied: 'Lien de cette carte copié.',
+  linkInAddressBar: 'Le lien est prêt à copier dans la barre d’adresse.',
+  upgraded: (track: UpgradeTrack, level: number) => `${track === 'damage' ? 'Dégâts améliorés' : 'Cadence améliorée'} : niveau ${level}.`,
+  chooseDestination: 'Choisissez la case de destination. Échap pour annuler.',
+  edited: {
+    towerMoved: 'Tour déplacée.',
+    wallMoved: 'Mur déplacé.',
+    towerRemoved: 'Tour retirée.',
+    wallRemoved: 'Mur retiré.',
+    ruinDemolished: 'Ruine démolie.',
+    wallPlaced: 'Mur posé.',
+    towerPlaced: 'Tour posée.',
+  },
+  routeChange: (change: number) => `Trajet : ${signed(change)} cases.`,
+  slotBought: (limit: number) => `Emplacement acheté : ${limit} tours au maximum.`,
+  tierStarted: (tier: number, hpFactor: number) => `Palier ${tier} : mêmes vagues, PV des monstres ×${rate(hpFactor)}. Shop réapprovisionné. Préparez la vague 1.`,
+  waveLaunched: (wave: number, monsters: number) => `Vague ${wave} lancée. ${monsters} monstres se dirigent vers la première balise.`,
+  runRestarted: 'Nouvelle partie au palier 1 : terrain, or, vies et shop restaurés. Préparez la vague 1.',
+  waveSummary: (wave: number, kills: number, exits: number, net: number) => `Vague ${wave} : ${plural(kills, 'élimination')}, ${plural(exits, 'sortie')}, ${signed(net)} ${Math.abs(net) > 1 ? 'vies' : 'vie'}.`,
+  afterTier: (tier: number) => `Palier ${tier} terminé : continuez au palier ${tier + 1} ou rejouez la même seed.`,
+  afterRun: 'Partie terminée. Consultez votre bilan ou rejouez la même seed.',
+  afterWave: 'Réorganisez votre défense avant de lancer la suivante.',
+
+  // Top bar
+  mapGeneration: 'Génération de la carte',
+  randomSeed: 'Seed aléatoire',
+  randomSeedShort: 'Aléatoire',
+  dailySeed: 'Seed du jour',
+  dailySeedShort: 'Du jour',
+  copyMapLink: 'Copier le lien de la carte',
+  copyMapLinkShort: 'Copier le lien',
+  generate: 'Générer',
+
+  // Command bar
+  phases: { preparation: 'Préparation', paused: 'En pause', wave: 'Combat', tierCleared: 'Palier terminé', defeat: 'Défaite' },
+  tier: 'Palier',
+  monsterHpFactor: (factor: number) => `PV des monstres ×${rate(factor)}`,
+  hudLives: (_lives: number) => 'vies',
+  hudGold: 'or',
+  hudWaves: 'vagues',
+  hudRemaining: 'restants',
+  hudUpcoming: 'à venir',
+  combatSpeed: 'Vitesse du combat',
+  resume: 'Reprendre',
+  pause: 'Mettre en pause',
+  continueTier: (tier: number) => `Continuer au palier ${tier}`,
+  runOver: 'Partie terminée',
+  waveRunning: 'Vague en cours',
+  launchWave: (wave: number) => `Lancer la vague ${wave}`,
+  wavesDone: 'Vagues terminées',
+
+  // Board
+  mapTitle: (width: number, height: number) => `Carte du labyrinthe, ${width} × ${height} cases`,
+  gridInstructions: 'Utilisez les flèches pour choisir une case, puis Entrée pour appliquer l’outil sélectionné.',
+  gridLabel: 'Grille du labyrinthe',
+  mapError: 'La carte ne se charge pas. Actualisez la page.',
+  mapLoading: 'Chargement de la carte…',
+  route: 'Tracé',
+  resetTitle: 'Réinitialiser entièrement la partie sur cette seed',
+  restart: 'Recommencer',
+  replaySeed: 'Rejouer la seed',
+  legend: 'Légende',
+  legendItems: { spawn: 'Départ', checkpoint: 'Balise', exit: 'Sortie', monster: 'Monstre', elite: 'Élite', boss: 'Boss' },
+
+  // Result panel
+  tierReport: (tier: number) => `Bilan du palier ${tier}`,
+  finalReport: 'Bilan final',
+  tierClearedTitle: (tier: number) => `Palier ${tier} terminé !`,
+  completedOverall: (waves: number) => `(${waves} au total)`,
+  livesLeft: 'Vies restantes',
+  livesBalance: 'Bilan des vies',
+  kills: 'Éliminations',
+  usefulDamage: 'Dégâts utiles',
+  nextTierNote: (tier: number, hpFactor: number) => `Au palier ${tier}, les mêmes vagues reviennent avec des PV ×${rate(hpFactor)}. Constructions, améliorations, or et vies sont conservés ; le shop est réapprovisionné.`,
+  replaySameSeed: 'Rejouer la même seed',
+
+  // Construction and shop
+  construction: 'Construction',
+  mazeTools: 'Outils du labyrinthe',
+  goldAvailable: 'Or disponible',
+  buildHints: {
+    tierCleared: 'Palier terminé. Continuez au palier suivant pour construire.',
+    ended: 'Partie terminée. Rejouez pour construire.',
+    wave: 'Construction et shop disponibles entre les vagues',
+    preparation: 'Préparez votre défense avant la vague.',
+  },
+  constructionTool: 'Outil de construction',
+  selection: 'Sélection',
+  escapeKey: 'Échap',
+  remove: 'Retirer',
+  walls: 'Murs',
+  towersCount: 'Tours',
+  towerType: 'Type de tour',
+  towerSummary: (range: number, damage: number, targets: number | undefined, shotsPerSecond: number) => [
+    `${number(range)} cases`,
+    plural(damage, 'dégât'),
+    ...(targets === undefined ? [] : [plural(targets, 'cible')]),
+    `${number(shotsPerSecond)} tir/s`,
+  ].join(' · '),
+  freezeEffect: (slow: number, seconds: number) => `−${percent(slow)} de vitesse, ${number(seconds)} s · non cumulable`,
+  blastEffect: 'Touche toutes les cibles à portée',
+  toolHelp: (wallRefund: number, towerRefund: number) => `L’outil reste actif après une pose · Échap pour revenir à la sélection. Retirer ou clic droit · Mur +${wallRefund} or · Tour +${towerRefund} or (améliorations non remboursées).`,
+  shopItems: 'Articles du shop',
+  demolishRuin: 'Démolir une ruine',
+  demolishRuinHelp: 'Sans limite · ciblez la ruine sur la carte',
+  towerSlot: 'Emplacement de tour',
+  towerLimit: 'Tours max',
+  soldOut: 'Épuisé jusqu’au prochain palier',
+  stock: (left: number, total: number) => `Stock ${left} / ${total} sur ce palier`,
+  pickRuin: 'Sélectionnez la ruine à démolir sur la carte.',
+  shopHelp: (stock: number) => `Shop ouvert entre les vagues. Chaque palier remet le stock d’emplacements à ${stock}, sans cumul.`,
+  routeLength: 'Longueur du trajet',
+  cells: 'cases',
+
+  // Tower statistics
+  stats: 'Stats',
+  statsTitle: 'Statistiques des tours',
+  closeStats: 'Fermer les statistiques',
+  noTower: 'Aucune tour posée. Choisissez-en une dans le menu Construction.',
+  statsCaption: 'Dégâts utiles de chaque tour, de la plus efficace à la moins efficace',
+  lastWave: 'Dernière vague',
+  waveName: (wave: number) => `Vague ${wave}`,
+  waveNameRunning: (wave: number) => `Vague ${wave} (en cours)`,
+  cell: 'Case',
+  total: 'Total',
+  shareOfTotal: 'Part du total',
+  allTowers: 'Toutes les tours',
+  statsNote: 'Dégâts utiles uniquement : les dégâts en trop sur un monstre éliminé ne comptent pas. Cliquez sur une tour pour l’afficher sur la carte.',
+
+  // Wave menu
+  waves: 'Vagues',
+  waveReport: (wave: number) => `Bilan de la vague ${wave}`,
+  running: 'en cours',
+  done: 'terminée',
+  exits: 'Sorties',
+  livesBalanceShort: 'Bilan vies',
+  tierRule: (tier: number, hpFactor: number) => `Palier ${tier} : PV des monstres ×${rate(hpFactor)}, réapparitions comprises.`,
+  waveReward: (gold: number) => `+${gold} or par vague terminée, aucune prime d’or par élimination.`,
+  waveProgram: 'Programme des vagues',
+  livesRule: (lives: number) => `Chaque élimination rend les vies du monstre (${lives} par défaut) et il réapparaît à pleine vie. Chaque monstre qui atteint la sortie coûte autant de vies.`,
+
+  // Inspector
+  cancelMove: 'Annuler le déplacement',
+  move: 'Déplacer',
+  free: 'gratuit',
+  sell: 'Vendre',
+  wallHelp: 'Bloque le passage sans attaquer.',
+  towerDamage: 'Dégâts infligés par cette tour',
+  damageNoWave: 'Dégâts, vague',
+  damageWave: (wave: number) => `Dégâts, vague ${wave}`,
+  damageWaveRunning: (wave: number) => `Dégâts, vague ${wave} (en cours)`,
+  damageTotal: 'Dégâts au total',
+  shotsPerSecond: 'tir/s',
+  range: 'Portée',
+  targets: 'Cibles',
+  allTargets: 'toutes',
+  damagePerSecond: 'Dégâts/s',
+  perTarget: 'par cible',
+  level: (level: number) => `niv. ${level}`,
+  upgradeHelp: 'Améliorations possibles pendant les vagues, non remboursées à la vente.',
+  closeInspector: 'Fermer l’inspecteur',
+  closeHint: 'Fermer (Échap)',
+};
+
+export type Texts = typeof fr;
