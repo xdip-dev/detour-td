@@ -221,9 +221,15 @@ export function waveRoster(wave: Wave): RosterEntry[] {
   return [...roster.values()];
 }
 
-export const WAVES: readonly Wave[] = [
-    { groups: [{ species: 'charger', count: 8, startTick: 0, intervalTicks: 36 }] },
-    { groups: [{ species: 'blinker', count: 8, startTick: 0, intervalTicks: 36 }] },
+// Test waves: when not empty, they replace the game's waves under `npm run dev` only.
+// The production build and the tests always ignore them.
+const DEV_WAVES: readonly Wave[] = [
+  { groups: [{ species: 'charger', count: 8, startTick: 0, intervalTicks: 36 }] },
+  { groups: [{ species: 'blinker', count: 8, startTick: 0, intervalTicks: 36 }] },
+];
+
+// The real waves, played in production.
+const GAME_WAVES: readonly Wave[] = [
   { groups: [{ species: 'standard', count: 8, startTick: 0, intervalTicks: 36 }] },
   { groups: [{ species: 'fast', count: 12, startTick: 0, intervalTicks: 24 }] },
   // The new monster opens waves 3 and 4, alone until the next spawn.
@@ -239,3 +245,7 @@ export const WAVES: readonly Wave[] = [
   { groups: [{ species: 'heavy',modifiers:['elite',"armored"], count: 3, startTick: 0, intervalTicks: 70 }] },
   { groups: [{ species: 'boss', count: 1, startTick: 0, intervalTicks: 0 }] },
 ];
+
+// MODE rather than DEV, which is also true under Vitest.
+export const WAVES: readonly Wave[] =
+  import.meta.env.MODE === 'development' && DEV_WAVES.length > 0 ? DEV_WAVES : GAME_WAVES;
