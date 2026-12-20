@@ -65,7 +65,7 @@ function signed(value: number): string {
   return value > 0 ? `+${value}` : value < 0 ? `−${-value}` : '0';
 }
 
-/** Health factor of the monsters on a palier, as shown to the player: ×1,33. */
+/** Health factor of the monsters on a palier, as shown to the player: ×2. */
 function hpFactorLabel(tier: number): string {
   return `×${rate(tierHpFactor(tier))}`;
 }

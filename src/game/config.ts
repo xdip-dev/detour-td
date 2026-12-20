@@ -17,7 +17,7 @@ export const SIMULATION = { tickRate: 30 } as const;
 // Paliers: once every wave is cleared, the run may go on to the next palier, which plays the
 // same waves in the same order with tougher monsters. There is no last palier. On palier n
 // (from 1), every monster starts with its health × hpGrowth^(n − 1), compounded like respawns.
-export const TIERS = { hpGrowth: 1.33 } as const;
+export const TIERS = { hpGrowth: 2 } as const;
 
 /** Health factor of every monster on a palier: 1 on the first, × `hpGrowth` on each next one. */
 export function tierHpFactor(tier: number): number {
