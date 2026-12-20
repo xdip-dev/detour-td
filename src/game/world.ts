@@ -3,7 +3,7 @@ import type { ModifierId, ShopItem, Spawn, SpeciesId, TowerKind, TowerLevels, Up
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
 import { createMonster } from './monster';
-import type { Hit, Monster } from './monster';
+import type { AbilityView, Hit, Monster } from './monster';
 import { buildNavigation, nextStep } from './navigation';
 import type { Navigation } from './navigation';
 
@@ -34,6 +34,8 @@ export interface EnemyView extends Point {
   armor: number;
   slowed: boolean;
   nextCheckpoint: number;
+  /** State of its capacity; absent for a monster without one. */
+  ability?: AbilityView;
 }
 
 interface Tower {
@@ -71,6 +73,12 @@ export interface CombatOutcome {
   readonly lives: number;
 }
 
+/** A jump made this tick: where it started, each cell centre passed on the route, where it ended. */
+export interface Jump {
+  readonly enemy: number;
+  readonly path: readonly Point[];
+}
+
 /** Counters for the wave in progress, or for the last wave played. */
 export interface WaveTally {
   readonly kills: number;
@@ -103,6 +111,12 @@ export interface RunStats {
   readonly waveTally: WaveTally;
 }
 
+/** Absorbs rounding when a move ends on a cell centre. */
+const EPSILON = 1e-9;
+
+/** What a monster arrived at: a plain cell, the checkpoint it was due at, or the exit. */
+type Reached = 'cell' | 'checkpoint' | 'exit';
+
 const EMPTY_TALLY: WaveTally = { kills: 0, exits: 0, livesGained: 0, livesLost: 0 };
 
 /** A full shop, as every palier starts: unsold stock is not carried over. */
@@ -112,6 +126,7 @@ function restock(): Record<ShopItem, number> {
 
 export class MazeWorld {
   private outcomes: CombatOutcome[] = [];
+  private jumps: Jump[] = [];
   private phase: Phase = 'preparation';
   private lives: number = GAME.startingLives;
   private completed = 0;
@@ -153,6 +168,8 @@ export class MazeWorld {
   }
 
   get combatOutcomes(): readonly CombatOutcome[] { return this.outcomes; }
+  /** Jumps made during the last step. */
+  get combatJumps(): readonly Jump[] { return this.jumps; }
   get map(): MazeMap { return this.currentMap; }
   get obstacles(): ReadonlySet<number> { return this.placed; }
   get navigation(): Navigation { return this.nav; }
@@ -291,6 +308,7 @@ export class MazeWorld {
 
   step(): Shot[] {
     this.outcomes = [];
+    this.jumps = [];
     if (this.phase !== 'wave') return [];
     this.tick++;
     while (this.pending > 0 && this.tick >= this.nextSpawnAt) this.spawnEnemy();
@@ -330,12 +348,14 @@ export class MazeWorld {
         x: enemy.previous.x + (current.x - enemy.previous.x) * alpha,
         y: enemy.previous.y + (current.y - enemy.previous.y) * alpha,
         nextCheckpoint: enemy.nextCheckpoint,
+        ability: enemy.ability(this.tick),
       };
     });
   }
 
   private resetCombat(): void {
     this.outcomes = [];
+    this.jumps = [];
     this.restarts++;
     this.edits++;
     this.currentMap = this.originalMap;
@@ -379,6 +399,7 @@ export class MazeWorld {
     const targets = this.enemies.map((enemy) => ({ enemy, position: this.position(enemy) }));
     // A monster killed this tick respawns at once but cannot be hit again until the next tick.
     const downed = new Set<Monster>();
+    const wounded = new Set<Monster>();
     for (const [cell, tower] of this.towers) {
       if (this.tick < tower.readyAt) continue;
       // The explosion has no target limit: it hits every enemy in range, centred on the tower.
@@ -395,6 +416,7 @@ export class MazeWorld {
         this.damage += dealt;
         tower.damageTotal += dealt;
         tower.damageWave += dealt;
+        if (dealt > 0) wounded.add(enemy);
         if (killed) {
           downed.add(enemy);
           this.onKill(enemy, position);
@@ -407,6 +429,8 @@ export class MazeWorld {
         tower.readyAt = this.tick + Math.ceil(SIMULATION.tickRate / shotsPerSecond);
       }
     }
+    // Only once every tower has fired is it known which wounded monsters live through the tick.
+    for (const enemy of wounded) if (!downed.has(enemy)) enemy.survive(this.tick);
     return shots;
   }
 
@@ -514,36 +538,79 @@ export class MazeWorld {
     return { result: 'ok', goldChange, map, obstacles, nav };
   }
 
+  /** Moves a monster for one tick; false once it has left through the exit. */
   private advance(enemy: Monster): boolean {
-    let travel = enemy.stats.cellsPerSecond / SIMULATION.tickRate * (this.tick < enemy.slowedUntil ? 1 - TOWERS.freeze.slowFraction : 1);
-    while (travel > 0) {
-      if (enemy.nextCell === undefined) {
-        enemy.nextCell = nextStep(this.map, this.nav.fields[enemy.nextCheckpoint], enemy.cell);
-        if (enemy.nextCell === undefined) throw new Error('An enemy must be able to reach its next target.');
-      }
+    const jump = enemy.takeJump();
+    return jump > 0 ? this.jump(enemy, jump) : this.walk(enemy);
+  }
+
+  private walk(enemy: Monster): boolean {
+    const slow = this.tick < enemy.slowedUntil ? 1 - TOWERS.freeze.slowFraction : 1;
+    // Spends time rather than distance, since the speed may change at every cell centre.
+    let ticks = 1;
+    while (ticks > 0) {
+      this.faceNextCell(enemy);
+      const speed = enemy.cellsPerSecond / SIMULATION.tickRate * slow;
       const remaining = 1 - enemy.progress;
-      if (travel + 1e-9 < remaining) {
-        enemy.progress += travel;
+      if (speed * ticks + EPSILON < remaining) {
+        enemy.progress += speed * ticks;
         break;
       }
-      travel -= remaining;
-      enemy.cell = enemy.nextCell;
-      enemy.nextCell = undefined;
-      enemy.progress = 0;
-      if (enemy.cell === this.waypoints[enemy.nextCheckpoint + 1]) {
-        enemy.nextCheckpoint++;
-        if (enemy.nextCheckpoint === this.nav.fields.length) {
-          this.finished++;
-          const lost = Math.min(this.lives, enemy.stats.lives);
-          this.outcomes.push({ kind: 'exit', point: cellPoint(this.map, this.map.exit), enemy: enemy.id, species: enemy.species, lives: lost });
-          this.lives -= lost;
-          this.livesLost += lost;
-          this.tally = { ...this.tally, exits: this.tally.exits + 1, livesLost: this.tally.livesLost + lost };
-          return false;
-        }
-      }
+      ticks -= remaining / speed;
+      if (this.enterNextCell(enemy) === 'exit') return false;
     }
     return true;
+  }
+
+  /** Jumps along the route, however it bends, without going past the next required waypoint. */
+  private jump(enemy: Monster, cells: number): boolean {
+    const path = [this.position(enemy)];
+    let left = cells;
+    let reached: Reached = 'cell';
+    while (left > EPSILON && reached === 'cell') {
+      this.faceNextCell(enemy);
+      const remaining = 1 - enemy.progress;
+      if (left + EPSILON < remaining) {
+        enemy.progress += left;
+        path.push(this.position(enemy));
+        break;
+      }
+      left -= remaining;
+      reached = this.enterNextCell(enemy);
+      path.push(cellPoint(this.map, enemy.cell));
+    }
+    this.jumps.push({ enemy: enemy.id, path });
+    // It appears at its destination: nothing to interpolate from where it was.
+    enemy.previous = path[path.length - 1];
+    return reached !== 'exit';
+  }
+
+  /** At a cell centre, picks the neighbor to head for. */
+  private faceNextCell(enemy: Monster): void {
+    if (enemy.nextCell !== undefined) return;
+    const next = nextStep(this.map, this.nav.fields[enemy.nextCheckpoint], enemy.cell);
+    if (next === undefined) throw new Error('An enemy must be able to reach its next target.');
+    enemy.nextCell = next;
+    const from = cellPoint(this.map, enemy.cell);
+    const to = cellPoint(this.map, next);
+    enemy.depart({ x: to.x - from.x, y: to.y - from.y });
+  }
+
+  /** Arrives at the centre of the cell it was heading for, validating it if it is the next waypoint. */
+  private enterNextCell(enemy: Monster): Reached {
+    enemy.cell = enemy.nextCell!;
+    enemy.nextCell = undefined;
+    enemy.progress = 0;
+    if (enemy.cell !== this.waypoints[enemy.nextCheckpoint + 1]) return 'cell';
+    enemy.nextCheckpoint++;
+    if (enemy.nextCheckpoint < this.nav.fields.length) return 'checkpoint';
+    this.finished++;
+    const lost = Math.min(this.lives, enemy.stats.lives);
+    this.outcomes.push({ kind: 'exit', point: cellPoint(this.map, this.map.exit), enemy: enemy.id, species: enemy.species, lives: lost });
+    this.lives -= lost;
+    this.livesLost += lost;
+    this.tally = { ...this.tally, exits: this.tally.exits + 1, livesLost: this.tally.livesLost + lost };
+    return 'exit';
   }
 
   private position(enemy: Monster): Point {

@@ -1,11 +1,14 @@
-import { GAME, MODIFIERS, SPECIES, tierHpFactor } from './config';
+import { BLINK, CHARGE, GAME, MODIFIERS, SIMULATION, SPECIES, tierHpFactor } from './config';
 import type { ArchetypeId, ModifierId, ModifierRef, MonsterSpec, SpeciesId, StatChange } from './config';
 import type { Point } from './grid';
 
 /** Effective stats of one monster, fixed at creation from its species and modifiers. */
 export interface MonsterStats {
   readonly hp: number;
+  /** Walking speed, modifiers included; where a charge starts from. */
   readonly cellsPerSecond: number;
+  /** What the modifiers multiply every speed by. */
+  readonly speedFactor: number;
   /** Lives returned by a kill and lost on an exit. */
   readonly lives: number;
   /** Damage removed from every hit. */
@@ -25,6 +28,12 @@ export interface HitResult {
   readonly killed: boolean;
 }
 
+/** What a monster's capacity is doing, for display. */
+export type AbilityView =
+  /** `momentum` goes from 0 (starting speed) to 1 (full charge); `heading` is a unit grid step. */
+  | { readonly kind: 'charge'; readonly momentum: number; readonly heading: Point }
+  | { readonly kind: 'blink'; readonly ready: boolean };
+
 /** The modifier a ref names and the power it applies at: its own, or the modifier's default. */
 export function resolveModifier(ref: ModifierRef): { readonly id: ModifierId; readonly power: number } {
   return typeof ref === 'string' ? { id: ref, power: MODIFIERS[ref].power } : { id: ref[0], power: ref[1] };
@@ -43,9 +52,11 @@ export function monsterStats(spec: MonsterSpec, tier = 1): MonsterStats {
   });
   const product = (key: 'hpFactor' | 'speedFactor') => changes.reduce((f, change: StatChange) => f * (change[key] ?? 1), 1);
   const sum = (key: 'armor' | 'lives') => changes.reduce((total, change: StatChange) => total + (change[key] ?? 0), 0);
+  const speedFactor = product('speedFactor');
   return {
     hp: Math.ceil(species.hp * product('hpFactor') * tierHpFactor(tier)),
-    cellsPerSecond: species.cellsPerSecond * product('speedFactor'),
+    cellsPerSecond: species.cellsPerSecond * speedFactor,
+    speedFactor,
     lives: (species.lives ?? GAME.defaultMonsterLives) + sum('lives'),
     armor: (species.armor ?? 0) + sum('armor'),
   };
@@ -54,8 +65,8 @@ export function monsterStats(spec: MonsterSpec, tier = 1): MonsterStats {
 /**
  * One monster on the map, with the behavior of the `walker` archetype. It owns its health
  * and how hits change it; the world owns the consequences of a kill (lives, respawn,
- * outcomes) and the movement along the route. Another archetype is a subclass that
- * overrides what it does differently.
+ * outcomes) and the movement along the route, at the speed and with the jumps the monster
+ * asks for. Another archetype is a subclass that overrides what it does differently.
  */
 export class Monster {
   hp: number;
@@ -88,6 +99,20 @@ export class Monster {
     this.previous = position;
   }
 
+  /** Current speed before any slow. */
+  get cellsPerSecond(): number { return this.stats.cellsPerSecond; }
+
+  /** Leaves a cell centre towards a neighboring cell; `heading` is the unit grid step taken. */
+  depart(_heading: Point): void {}
+
+  /** Outlived every hit of a tick, at least one of which removed health. */
+  survive(_tick: number): void {}
+
+  /** Cells to jump along the route instead of walking this tick, once per jump; 0 to walk. */
+  takeJump(): number { return 0; }
+
+  ability(_tick: number): AbilityView | undefined { return undefined; }
+
   /** Armor is removed from the hit first; a fully absorbed hit still slows a survivor. */
   takeDamage(hit: Hit): HitResult {
     const dealt = Math.min(Math.max(0, hit.damage - this.stats.armor), this.hp);
@@ -106,6 +131,59 @@ export class Monster {
   }
 }
 
+/** Speeds up on every cell crossed straight ahead; only a change of direction breaks the charge. */
+export class Charger extends Monster {
+  private heading?: Point;
+  /** Cell centres crossed without turning since the charge started. */
+  private straight = 0;
+
+  override get cellsPerSecond(): number {
+    return Math.min(this.stats.cellsPerSecond + this.straight * CHARGE.speedPerCell * this.stats.speedFactor, this.topSpeed);
+  }
+
+  private get topSpeed(): number {
+    return Math.max(this.stats.cellsPerSecond, CHARGE.maxCellsPerSecond * this.stats.speedFactor);
+  }
+
+  override depart(heading: Point): void {
+    this.straight = this.heading?.x === heading.x && this.heading.y === heading.y ? this.straight + 1 : 0;
+    this.heading = heading;
+  }
+
+  override ability(): AbilityView | undefined {
+    if (!this.heading) return undefined;
+    const base = this.stats.cellsPerSecond;
+    const momentum = this.topSpeed > base ? (this.cellsPerSecond - base) / (this.topSpeed - base) : 0;
+    return { kind: 'charge', momentum, heading: this.heading };
+  }
+}
+
+const BLINK_COOLDOWN_TICKS = Math.ceil(BLINK.cooldownSeconds * SIMULATION.tickRate);
+
+/** Jumps ahead on the tick after a wound it survived, then recharges. Respawning changes neither. */
+export class Blinker extends Monster {
+  /** First tick whose hits can trigger a jump again. */
+  private readyAt = 0;
+  private jumping = false;
+
+  override survive(tick: number): void {
+    if (tick < this.readyAt) return;
+    this.jumping = true;
+    this.readyAt = tick + BLINK_COOLDOWN_TICKS;
+  }
+
+  override takeJump(): number {
+    const cells = this.jumping ? BLINK.cells : 0;
+    this.jumping = false;
+    return cells;
+  }
+
+  override ability(tick: number): AbilityView {
+    // Towers have already fired on `tick`: the next hit comes one tick later at the earliest.
+    return { kind: 'blink', ready: tick + 1 >= this.readyAt };
+  }
+}
+
 /** Full health after `deaths` respawns: ceil(base × growth^deaths). */
 export function respawnHp(baseHp: number, deaths: number): number {
   return Math.ceil(baseHp * GAME.respawnHpGrowth ** deaths);
@@ -116,7 +194,9 @@ type MonsterClass = new (
 ) => Monster;
 
 /** The class behind each archetype: an archetype added to the config needs one here. */
-export const ARCHETYPE_CLASSES: Readonly<Record<ArchetypeId, MonsterClass>> = { walker: Monster };
+export const ARCHETYPE_CLASSES: Readonly<Record<ArchetypeId, MonsterClass>> = {
+  walker: Monster, charger: Charger, blinker: Blinker,
+};
 
 /**
  * The only way monsters enter the game: builds the class of the species' archetype

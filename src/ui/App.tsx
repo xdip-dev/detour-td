@@ -1,24 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import { cellPoint } from '../game/grid';
-import { DEFAULT_SEED, ECONOMY, GAME, LIMITS, MODIFIERS, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
-import type { ModifierId, ModifierRef, MonsterSpec, SpeciesId, TowerKind, UpgradeTrack } from '../game/config';
-import { monsterStats, resolveModifier } from '../game/monster';
+import { DEFAULT_SEED, ECONOMY, GAME, LIMITS, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
+import type { TowerKind, UpgradeTrack } from '../game/config';
 import { dailySeed, generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
 import type { EditResult, RunStats, StructureView, WaveTally } from '../game/world';
+import { format, plural, rate } from './format';
 import { Icon } from './Icon';
 import { Logo } from './Logo';
 import { MazeBoard } from './MazeBoard';
+import { announcedMonsters, MonsterIcon, WaveAnnouncement, WaveDescription } from './monsters';
 import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from '../rendering/structureSprites';
 import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
 
 function TerrainIcon({ type }: { type: 'wall' | 'ruin' }) {
   return <img className="terrain-icon" src={type === 'wall' ? WALL_SPRITE : RUIN_SPRITES[0]} alt="" draggable={false} />;
-}
-
-function MonsterIcon({ species }: { species: SpeciesId }) {
-  return <span className="monster-icon" aria-hidden="true" style={{ backgroundImage: `url(sprites/${species}.png)` }} />;
 }
 
 function TowerIcon({ kind }: { kind: TowerKind }) {
@@ -36,29 +33,6 @@ const TOOL_TABS = [
   { id: 'shop', label: 'Shop' },
 ] as const;
 type ToolTab = typeof TOOL_TABS[number]['id'];
-const SPECIES_LABELS: Record<SpeciesId, string> = { heavy: 'Lourds', standard: 'Standards', fast: 'Rapides', tank: 'Tanks', brute: 'Brutes', boss: 'Boss' };
-// `sign` tells how a power other than the default reads: a factor (×4) or an addition (+2).
-const MODIFIER_LABELS: Record<ModifierId, { name: string; sign: '×' | '+' }> = {
-  armored: { name: 'blindés', sign: '+' },
-  elite: { name: 'élites', sign: '×' },
-  swift: { name: 'véloces', sign: '×' },
-};
-
-function modifierLabel(ref: ModifierRef): string {
-  const { id, power } = resolveModifier(ref);
-  const { name, sign } = MODIFIER_LABELS[id];
-  return power === MODIFIERS[id].power ? name : `${name} ${sign}${format.format(power)}`;
-}
-
-function groupLabel(spec: MonsterSpec): string {
-  return [SPECIES_LABELS[spec.species], ...(spec.modifiers ?? []).map(modifierLabel)].join(' ');
-}
-
-function groupStats(spec: MonsterSpec, tier: number): string {
-  const { hp, cellsPerSecond, armor, lives } = monsterStats(spec, tier);
-  return [`${hp} PV`, `${format.format(cellsPerSecond)} cases/s`, ...(armor > 0 ? [`armure ${armor}`] : []), plural(lives, 'vie')].join(', ');
-}
-const format = new Intl.NumberFormat('fr-FR');
 const LIVES_RULE = `Chaque élimination rend les vies du monstre (${GAME.defaultMonsterLives} par défaut) et il réapparaît à pleine vie. Chaque monstre qui atteint la sortie coûte autant de vies.`;
 
 function signed(value: number): string {
@@ -73,10 +47,6 @@ function hpFactorLabel(tier: number): string {
 /** Waves cleared on the palier being played; every palier plays all of WAVES. */
 function tierCompleted(stats: RunStats): number {
   return stats.completed - (stats.tier - 1) * WAVES.length;
-}
-
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count > 1 ? 's' : ''}`;
 }
 
 function waveSummary(wave: number, tally: WaveTally): string {
@@ -150,6 +120,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
   const tierCleared = stats.phase === 'victory';
   const ended = tierCleared || stats.phase === 'defeat';
   const nextWave = WAVES[stats.wave];
+  const announced = stats.phase === 'preparation' && announcedMonsters(stats.wave).length > 0;
   const tool: BuildTool = moving ? 'move' : toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : 'select';
   const inspected = selected === null ? undefined : world.structureAt(selected);
   const counts = world.structureCounts;
@@ -426,6 +397,8 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
         </ul>
       </section>
 
+      <div className="side-column">
+      {announced && <WaveAnnouncement wave={stats.wave} tier={stats.tier} />}
       <aside className="build-rail" aria-label="Construction">
         <section className="tool-panel">
           <div className="panel-heading">
@@ -508,6 +481,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
           </div>
         </section>
       </aside>
+      </div>
       </main>
     </div>
   );
@@ -645,16 +619,13 @@ function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: 
         {stats.tier > 1 && <p className="wave-tier">Palier {stats.tier} : PV des monstres {hpFactorLabel(stats.tier)}, réapparitions comprises.</p>}
         <p className="wave-rewards">+{ECONOMY.waveReward} or par vague terminée, aucune prime d’or par élimination.</p>
         <ol className="wave-list" aria-label="Programme des vagues">
-          {WAVES.map((wave, index) => {
+          {WAVES.map((_, index) => {
             const inProgress = waveInProgress && stats.wave === index + 1;
             const done = index < tierCompleted(stats);
             return (
               <li className={`wave-option${done ? ' is-done' : ''}`} key={index} aria-current={inProgress ? 'step' : undefined}>
                 <span className="wave-number">{done ? '✓' : index + 1}</span>
-                <span className="wave-description">
-                  <strong>{wave.groups.map(group => `${groupLabel(group)} × ${group.count}`).join(' + ')}</strong>
-                  {wave.groups.map((group, g) => <small key={g}><MonsterIcon species={group.species} />{groupLabel(group)} : {groupStats(group, stats.tier)}</small>)}
-                </span>
+                <WaveDescription wave={index} tier={stats.tier} />
               </li>
             );
           })}
@@ -678,10 +649,6 @@ interface InspectorProps {
   onUpgrade: (track: UpgradeTrack) => void;
   onMove: () => void;
   onSell: () => void;
-}
-
-function rate(value: number): string {
-  return format.format(Math.round(value * 100) / 100);
 }
 
 function Inspector({ world, structure, cell, locked, moving, wave, waveInProgress, anchor, onClose, onUpgrade, onMove, onSell }: InspectorProps) {

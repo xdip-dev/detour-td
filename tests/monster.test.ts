@@ -28,6 +28,7 @@ function changed(base: MonsterStats, change: StatChange): MonsterStats {
   return {
     hp: Math.ceil(base.hp * (change.hpFactor ?? 1)),
     cellsPerSecond: base.cellsPerSecond * (change.speedFactor ?? 1),
+    speedFactor: base.speedFactor * (change.speedFactor ?? 1),
     lives: base.lives + (change.lives ?? 0),
     armor: base.armor + (change.armor ?? 0),
   };
@@ -40,6 +41,7 @@ describe('Monster', () => {
       expect(created.stats).toEqual({
         hp: SPECIES[species].hp,
         cellsPerSecond: SPECIES[species].cellsPerSecond,
+        speedFactor: 1,
         lives: SPECIES[species].lives ?? GAME.defaultMonsterLives,
         armor: SPECIES[species].armor ?? 0,
       });

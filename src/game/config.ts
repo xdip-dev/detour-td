@@ -99,8 +99,20 @@ export function towerStats(base: TowerStats, levels: TowerLevels): TowerStats {
  * here does not compile until its class exists.
  */
 export type ArchetypeId =
-  // Follows the maze from spawn to exit and takes every hit: the only behavior so far.
-  | 'walker';
+  // Follows the maze from spawn to exit at a constant speed and takes every hit.
+  | 'walker'
+  // Gains speed on every straight cell and loses it all on a turn.
+  | 'charger'
+  // Jumps ahead along its route after surviving a hit that hurt it.
+  | 'blinker';
+
+// A charger leaves at its species' speed, then gains `speedPerCell` at each cell centre it
+// crosses without turning, up to `maxCellsPerSecond`. Speed modifiers multiply the whole curve.
+export const CHARGE = { speedPerCell: 0.5, maxCellsPerSecond: 5 } as const;
+
+// A blinker jumps up to `cells` along its route, stopping at its next checkpoint. The cooldown
+// runs from the hit that triggers the jump.
+export const BLINK = { cells: 3, cooldownSeconds: 4 } as const;
 
 /** A body on a behavior: the base stats of a monster before any modifier. */
 export interface MonsterSpecies {
@@ -123,6 +135,8 @@ const speciesTable = {
   tank: { archetype: 'walker', hp: 45, cellsPerSecond: 1.5, armor: 2 },
   brute: { archetype: 'walker', hp: 120, cellsPerSecond: 2.2, lives: 3 },
   boss: { archetype: 'walker', hp: 600, cellsPerSecond: 1.3, lives: 10 },
+  charger: { archetype: 'charger', hp: 30, cellsPerSecond: 1.5 },
+  blinker: { archetype: 'blinker', hp: 30, cellsPerSecond: 1.8 },
 } satisfies Record<string, MonsterSpecies>;
 
 export type SpeciesId = keyof typeof speciesTable;
@@ -166,7 +180,10 @@ export interface MonsterSpec {
   readonly modifiers?: readonly ModifierRef[];
 }
 
-export interface WaveGroup extends MonsterSpec {
+export interface WaveGroup {
+  /** One species, or a sequence repeated until the group has spawned `count` monsters. */
+  readonly species: SpeciesId | readonly SpeciesId[];
+  readonly modifiers?: readonly ModifierRef[];
   readonly count: number;
   readonly startTick: number;
   readonly intervalTicks: number;
@@ -174,24 +191,49 @@ export interface WaveGroup extends MonsterSpec {
 export interface Wave { readonly groups: readonly WaveGroup[] }
 export interface Spawn extends MonsterSpec { readonly tick: number }
 
+/** The monsters of a group in spawn order. */
+function groupSpecs({ species, modifiers, count }: WaveGroup): MonsterSpec[] {
+  const sequence = typeof species === 'string' ? [species] : species;
+  return Array.from({ length: count }, (_, i) => ({
+    species: sequence[i % sequence.length],
+    ...(modifiers === undefined ? {} : { modifiers }),
+  }));
+}
+
 // Equal-time spawns use group order. All timing is in fixed simulation ticks.
 export function waveSchedule(wave: Wave): Spawn[] {
-  return wave.groups.flatMap(group => Array.from({ length: group.count }, (_, i) => ({
-    species: group.species,
-    ...(group.modifiers === undefined ? {} : { modifiers: group.modifiers }),
+  return wave.groups.flatMap(group => groupSpecs(group).map((spec, i) => ({
+    ...spec,
     tick: group.startTick + i * group.intervalTicks,
   }))).sort((a, b) => a.tick - b.tick);
 }
+
+export interface RosterEntry extends MonsterSpec { readonly count: number }
+
+/** What a wave is made of: one entry per species carrying the same modifiers, in group order. */
+export function waveRoster(wave: Wave): RosterEntry[] {
+  const roster = new Map<string, RosterEntry>();
+  for (const spec of wave.groups.flatMap(groupSpecs)) {
+    const traits = (spec.modifiers ?? []).map(ref => typeof ref === 'string' ? [ref, MODIFIERS[ref].power] : ref);
+    const key = [spec.species, ...traits.map(trait => trait.join(':')).sort()].join(' ');
+    roster.set(key, { ...spec, count: (roster.get(key)?.count ?? 0) + 1 });
+  }
+  return [...roster.values()];
+}
+
 export const WAVES: readonly Wave[] = [
+    { groups: [{ species: 'charger', count: 8, startTick: 0, intervalTicks: 36 }] },
+    { groups: [{ species: 'blinker', count: 8, startTick: 0, intervalTicks: 36 }] },
   { groups: [{ species: 'standard', count: 8, startTick: 0, intervalTicks: 36 }] },
   { groups: [{ species: 'fast', count: 12, startTick: 0, intervalTicks: 24 }] },
-  { groups: [{ species: 'heavy', count: 10, startTick: 0, intervalTicks: 45 }] },
-  { groups: [{ species: 'tank', count: 8, startTick: 0, intervalTicks: 45 }] },
+  // The new monster opens waves 3 and 4, alone until the next spawn.
+  { groups: [{ species: ['charger', 'heavy', 'heavy'], count: 10, startTick: 0, intervalTicks: 45 }] },
+  { groups: [{ species: ['blinker', 'tank', 'tank', 'tank'], count: 8, startTick: 0, intervalTicks: 45 }] },
   { groups: [{ species: 'standard',modifiers:['elite',"armored"], count: 10, startTick: 0, intervalTicks: 15 }] },
   { groups: [
     { species: 'standard', count: 8, startTick: 36, intervalTicks: 36 },
-    { species: 'fast', count: 8, startTick: 24, intervalTicks: 36 },
-    { species: 'heavy', count: 8, startTick: 12, intervalTicks: 36 },
+    { species: ['fast', 'charger'], count: 8, startTick: 24, intervalTicks: 36 },
+    { species: ['heavy', 'blinker'], count: 8, startTick: 12, intervalTicks: 36 },
     { species: 'tank', count: 8, startTick: 0, intervalTicks: 45 }
   ] },
   { groups: [{ species: 'heavy',modifiers:['elite',"armored"], count: 3, startTick: 0, intervalTicks: 70 }] },

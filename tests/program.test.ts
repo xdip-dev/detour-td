@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { WAVES, waveRoster, waveSchedule } from '../src/game/config';
+import type { SpeciesId, Wave } from '../src/game/config';
+import { monsterStats, respawnHp } from '../src/game/monster';
+
+// Balance checks of the real program from docs/PRD_BLINKER_CHARGER.md: they spell its values out
+// and break on purpose when it is retuned. The rules are tested elsewhere on their own waves.
+describe('program of the eight waves', () => {
+  const spawns = (wave: number) => waveSchedule(WAVES[wave - 1]).map(({ species, tick }) => [tick, species]);
+  const every = (ticks: number, species: SpeciesId[]) => species.map((id, i) => [i * ticks, id]);
+
+  it('keeps 84 monsters per palier, in waves of the planned size', () => {
+    expect(WAVES.map(wave => waveSchedule(wave).length)).toEqual([8, 12, 10, 8, 10, 32, 3, 1]);
+  });
+
+  it('opens waves 3 and 4 with the new monster, every rank in place', () => {
+    const [c, h, b, t] = ['charger', 'heavy', 'blinker', 'tank'] as const;
+    expect(spawns(3)).toEqual(every(45, [c, h, h, c, h, h, c, h, h, c]));
+    expect(spawns(4)).toEqual(every(45, [b, t, t, t, b, t, t, t]));
+  });
+
+  it('interleaves the 32 monsters of wave 6, earlier groups first on equal ticks', () => {
+    const planned: [number, number, SpeciesId[]][] = [
+      [36, 36, Array(8).fill('standard')],
+      [24, 36, Array(4).fill(['fast', 'charger']).flat()],
+      [12, 36, Array(4).fill(['heavy', 'blinker']).flat()],
+      [0, 45, Array(8).fill('tank')],
+    ];
+    const expected = planned
+      .flatMap(([start, interval, species], group) => species.map((id, i) => ({ tick: start + i * interval, group, id })))
+      .sort((a, b) => a.tick - b.tick || a.group - b.group)
+      .map(({ tick, id }) => [tick, id]);
+    expect(expected).toHaveLength(32);
+    expect(spawns(6)).toEqual(expected);
+  });
+
+  it('leaves the other waves unchanged', () => {
+    expect(spawns(1)).toEqual(every(36, Array(8).fill('standard')));
+    expect(spawns(2)).toEqual(every(24, Array(12).fill('fast')));
+    expect(spawns(5)).toEqual(every(15, Array(10).fill('standard')));
+    expect(spawns(7)).toEqual(every(70, Array(3).fill('heavy')));
+    expect(spawns(8)).toEqual([[0, 'boss']]);
+    for (const wave of [5, 7]) for (const spawn of waveSchedule(WAVES[wave - 1])) expect(spawn.modifiers).toEqual(['elite', 'armored']);
+    for (const wave of [1, 2, 3, 4, 6, 8]) for (const spawn of waveSchedule(WAVES[wave - 1])) expect(spawn.modifiers).toBeUndefined();
+  });
+
+  it('gives both new monsters 30 HP, 60 on palier 2 and 84 after a first kill there', () => {
+    for (const species of ['charger', 'blinker'] as const) {
+      expect(monsterStats({ species })).toMatchObject({ hp: 30, armor: 0, lives: 1 });
+      expect(monsterStats({ species }, 2)).toEqual({ ...monsterStats({ species }), hp: 60 });
+      expect(respawnHp(monsterStats({ species }, 2).hp, 1)).toBe(84);
+    }
+  });
+});
+
+describe('wave roster', () => {
+  it('lists each species with the same modifiers once, whatever the groups and the order', () => {
+    const wave: Wave = { groups: [
+      { species: ['heavy', 'fast'], count: 5, startTick: 0, intervalTicks: 10 },
+      { species: 'fast', count: 2, startTick: 5, intervalTicks: 10 },
+      { species: 'fast', modifiers: ['elite', 'armored'], count: 1, startTick: 0, intervalTicks: 1 },
+      { species: 'fast', modifiers: ['armored', 'elite'], count: 3, startTick: 0, intervalTicks: 1 },
+      { species: 'fast', modifiers: [['elite', 9]], count: 1, startTick: 0, intervalTicks: 1 },
+    ] };
+    expect(waveRoster(wave).map(({ species, count }) => [species, count])).toEqual([['heavy', 3], ['fast', 4], ['fast', 4], ['fast', 1]]);
+    for (const real of WAVES) {
+      expect(waveRoster(real).reduce((sum, entry) => sum + entry.count, 0)).toBe(waveSchedule(real).length);
+    }
+  });
+});

@@ -218,11 +218,17 @@ body {
   padding: 18px var(--gutter);
   align-items: start;
 }
-.build-rail {
+.side-column {
   grid-area: rail;
   position: sticky;
   top: 16px;
   max-height: calc(100dvh - var(--top-bar) - 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.build-rail {
+  min-height: 0;
   overflow-y: auto;
   background: var(--paper);
   border: 1px solid var(--border);
@@ -360,7 +366,10 @@ body {
   .seed-form .icon-btn { width: 36px; padding: 0; }
   .seed-form .btn-label { display: none; }
   .workbench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "board" "rail"; }
-  .build-rail { position: static; max-height: none; }
+  .workbench:has(.wave-announcement) { grid-template-areas: "note" "board" "rail"; }
+  .side-column { display: contents; }
+  .wave-announcement { grid-area: note; }
+  .build-rail { grid-area: rail; }
 
   .wave-controls { margin-left: 0; flex-wrap: wrap; }
   .inspector-popover {
@@ -482,8 +491,30 @@ button, input { border-radius: 0; }
 .feedback svg, .route-stat svg, .hud-stat.waves svg { color: var(--teal); }
 .legend { gap: 6px 9px; padding: 3px 0; }
 .legend .terrain-icon, .legend .tower-icon, .legend li .legend-check { width: 20px; height: 20px; }
+.wave-monster { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: start; }
+.wave-monster > span:last-child { padding-top: 5px; }
+.wave-description .wave-ability { margin: 2px 0 4px; color: var(--teal); font-family: inherit; font-weight: 500; }
+
+/* What to prepare for, above the build rail: the board never moves or shrinks to make room for it. */
+.wave-announcement {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 26px;
+  padding: 8px 12px;
+  border: 1px solid var(--amber-line);
+  background: var(--amber-bg);
+  box-shadow: inset 3px 0 var(--amber);
+  font-size: .8rem;
+  line-height: 1.35;
+}
+.announced-monster { display: flex; align-items: center; gap: 8px; }
+.announced-monster strong { color: var(--chalk); }
+.announced-monster em { color: var(--amber); font-style: normal; }
+.announced-monster.is-new { gap: 12px; }
+.announced-monster.is-new .monster-icon { width: 40px; height: 40px; }
+.announced-tip { color: var(--teal); }
 .monster-icon { display: inline-block; flex: none; width: 22px; height: 22px; background-size: auto 100%; image-rendering: pixelated; }
-.wave-description .monster-icon { vertical-align: middle; margin-right: 4px; }
 
 /* Raised keys and active tools */
 .icon-btn, .secondary, .route-toggle, .tower-option {

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { drawJump, drawReadyHalo, drawSpeedLines } from './abilityEffects';
 import { drawShot, SHOT_TICKS } from './shotEffects';
 import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from './structureSprites';
 import { SIMULATION, SPECIES, TOWERS } from '../game/config';
@@ -23,16 +24,22 @@ const MONSTER_STYLE: Record<SpeciesId, { color: number; size: number; cycleTicks
   tank: { color: 0x8fb3c9, size: 10, cycleTicks: 16 },
   brute: { color: 0xff8a8a, size: 11, cycleTicks: 16 },
   boss: { color: 0xff4f6d, size: 14, cycleTicks: 24, crown: 0xffd166 },
+  charger: { color: 0xe3c28c, size: 10, cycleTicks: 14 },
+  blinker: { color: 0xa838f0, size: 8, cycleTicks: 30 },
 };
 // Each species uses one row of right-facing square frames in public/sprites.
 const SHEET_FRAME = 32;
 const ELITE_CROWN = 0xc3ced9;
-const DEATH_SHEETS: Record<ArchetypeId, string> = { walker: 'sprites/death-walker.png' };
+const DEATH_SHEETS: Record<ArchetypeId, string> = {
+  walker: 'sprites/death-walker.png', charger: 'sprites/death-walker.png', blinker: 'sprites/death-walker.png',
+};
 const DEATH_FRAME = 48;
 const KILL_TICKS = 15;
 const KILL_COLOR = 0x9fe7d9;
 const EXIT_TICKS = 18;
 const FLASH_TICKS = 6;
+// In real time, unlike the effects counted in ticks: at ×10 those last only a few frames.
+const JUMP_MS = 450;
 const FLOAT_STYLE = { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold', stroke: '#0b1a2c', strokeThickness: 3 };
 
 /** `select` inspects a structure; `move` picks the destination of the selected one. */
@@ -74,6 +81,9 @@ export function mountMaze(
     private stats = world.stats();
     private accumulator = 0;
     private elapsedTicks = 0;
+    /** Milliseconds played at any speed; stands still during a pause. */
+    private clock = 0;
+    private jumps: { path: Point[]; createdAt: number }[] = [];
     private outcomes: (CombatOutcome & { expiresAt: number; death?: Phaser.GameObjects.Image })[] = [];
     private floats: { label: Phaser.GameObjects.Text; y: number; rise: number; createdAt: number; expiresAt: number }[] = [];
     private flashes = new Map<number, number>();
@@ -86,7 +96,7 @@ export function mountMaze(
       for (const url of [FLOOR, ...Object.values(MARKER_SPRITES), WALL_SPRITE, ...RUIN_SPRITES, ...towers]) {
         this.load.image(url, url);
       }
-      for (const url of Object.values(DEATH_SHEETS)) {
+      for (const url of new Set(Object.values(DEATH_SHEETS))) {
         this.load.spritesheet(url, url, { frameWidth: DEATH_FRAME, frameHeight: DEATH_FRAME });
       }
       for (const species of Object.keys(MONSTER_STYLE)) {
@@ -143,6 +153,7 @@ export function mountMaze(
         this.accumulator = 0;
         this.elapsedTicks = 0;
         this.shots = [];
+        this.jumps = [];
         for (const effect of this.outcomes) effect.death?.destroy();
         this.outcomes = [];
         this.clearFloats();
@@ -152,11 +163,15 @@ export function mountMaze(
       }
       let stepped = false;
       if (!settings.paused) {
+        this.clock += Math.min(delta, 100);
         this.accumulator += Math.min(delta, 100) * settings.speed;
         while (this.accumulator >= TICK_MS) {
           this.elapsedTicks++;
           const shots = world.step();
           for (const outcome of world.combatOutcomes) this.addOutcome(outcome);
+          for (const { path } of world.combatJumps) {
+            this.jumps.push({ path: path.map(p => ({ x: p.x * TILE + HALF, y: p.y * TILE + HALF })), createdAt: this.clock });
+          }
           for (const [i, shot] of shots.entries()) {
             // Targets from the same volley are consecutive, one per barrel.
             const barrel = shots[i - 1]?.cell === shot.cell ? 1 : -1;
@@ -176,7 +191,7 @@ export function mountMaze(
 
       const hasEnemies = this.stats.active > 0;
       if (hasEnemies || this.actors.commandBuffer.length > 0) this.drawEnemies(this.accumulator / TICK_MS);
-      if (this.shots.length > 0 || this.outcomes.length > 0 || this.combat.commandBuffer.length > 0) this.drawShots();
+      if (this.shots.length > 0 || this.outcomes.length > 0 || this.jumps.length > 0 || this.combat.commandBuffer.length > 0) this.drawShots();
       if (this.floats.length > 0) this.drawFloats();
 
       const moved = settings.hover !== this.lastControls?.hover || settings.tool !== this.lastControls?.tool || settings.selected !== this.lastControls?.selected;
@@ -294,6 +309,12 @@ export function mountMaze(
       const g = this.actors.clear();
       const enemies = world.enemyViews(alpha);
       this.releaseSprites(new Set(enemies.map(enemy => enemy.id)));
+      // Capacities first, so that they never cover a health bar.
+      for (const { x, y, ability } of enemies) {
+        const px = Math.round(x * TILE + HALF), py = Math.round(y * TILE + HALF);
+        if (ability?.kind === 'charge') drawSpeedLines(g, px, py, ability.heading, ability.momentum, this.elapsedTicks);
+        else if (ability?.ready) drawReadyHalo(g, px, py, this.elapsedTicks + alpha);
+      }
       for (const enemy of enemies) {
         const x = Math.round(enemy.x * TILE + HALF);
         const y = Math.round(enemy.y * TILE + HALF);
@@ -362,6 +383,9 @@ export function mountMaze(
     private drawShots(): void {
       const g = this.combat.clear();
       const now = this.elapsedTicks + this.accumulator / TICK_MS;
+      this.jumps = this.jumps.filter(({ createdAt }) => this.clock - createdAt < JUMP_MS);
+      // Under the outcomes: a jump into the exit must not hide the lives it costs.
+      for (const { path, createdAt } of this.jumps) drawJump(g, path, (this.clock - createdAt) / JUMP_MS);
       this.outcomes = this.outcomes.filter(effect => {
         if (effect.expiresAt > this.elapsedTicks) return true;
         effect.death?.destroy();
