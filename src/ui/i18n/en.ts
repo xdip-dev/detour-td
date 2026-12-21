@@ -14,6 +14,21 @@ function cellsPerSecond(value: number): string {
 
 export const en: Texts = {
   ...formats,
+  privacy: {
+    label: 'Privacy',
+    title: 'Help balance the game?',
+    intro: 'With your permission, PostHog uses cookies to measure your progress and return visits. You can play either way.',
+    more: 'Learn more',
+    accept: 'Accept',
+    decline: 'Decline',
+    close: 'Close',
+    enabled: 'Analytics enabled',
+    disabled: 'Analytics disabled',
+    data: 'Detour TD uses PostHog in Europe to measure visits and tune difficulty. Data includes the page you visit, browser, map seed, towers, damage and wave results.',
+    storage: 'Cookies and local storage help recognise this browser across visits. Gameplay analytics start with your next run. We do not record session videos.',
+    control: 'This browser remembers your choice. You can change it under the board via Privacy. Declining stops collection without interrupting play.',
+    policy: 'PostHog privacy policy',
+  },
   language: 'Language',
 
   // Names

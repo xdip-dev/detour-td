@@ -26,6 +26,21 @@ export interface AbilityText {
 /** Reference texts: every other language must provide the same entries (see `Texts`). */
 export const fr = {
   ...formats,
+  privacy: {
+    label: 'Confidentialité',
+    title: 'Aider à équilibrer le jeu ?',
+    intro: 'Avec votre accord, PostHog utilise des cookies pour mesurer votre progression et vos retours en jeu. Vous pouvez jouer sans accepter.',
+    more: 'En savoir plus',
+    accept: 'Accepter',
+    decline: 'Refuser',
+    close: 'Fermer',
+    enabled: 'Statistiques activées',
+    disabled: 'Statistiques désactivées',
+    data: 'Detour TD utilise PostHog en Europe pour analyser les visites et ajuster la difficulté. Les données incluent la page visitée, le navigateur, la seed, les tours, les dégâts et les résultats des vagues.',
+    storage: 'Des cookies et le stockage local permettent de reconnaître ce navigateur entre les visites. Les statistiques de jeu commencent à la prochaine partie. Aucun enregistrement vidéo de votre session.',
+    control: 'Votre choix est conservé dans ce navigateur. Vous pouvez le modifier sous le plateau via « Confidentialité ». Refuser arrête la collecte sans interrompre la partie.',
+    policy: 'Politique de confidentialité de PostHog',
+  },
   language: 'Langue',
 
   // Names

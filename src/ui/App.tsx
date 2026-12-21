@@ -11,6 +11,7 @@ import { signed } from './i18n/format';
 import type { Texts } from './i18n/fr';
 import { LocaleSwitch, useTexts } from './i18n/LocaleProvider';
 import { Icon } from './Icon';
+import { Privacy } from './Privacy';
 import { Logo } from './Logo';
 import { MazeBoard } from './MazeBoard';
 import { announcedMonsters, MonsterIcon, WaveAnnouncement, WaveDescription } from './monsters';
@@ -100,12 +101,12 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
   const inspected = selected === null ? undefined : world.structureAt(selected);
   const counts = world.structureCounts;
   const publishStats = useCallback((next: RunStats) => {
-    telemetry.observe(world);
+    telemetry?.observe(world);
     setStats(next);
   }, [world]);
 
-  useEffect(() => telemetry.mapReady(world), [world]);
-  useEffect(() => telemetry.setPaused(paused), [paused]);
+  useEffect(() => telemetry?.mapReady(world), [world]);
+  useEffect(() => telemetry?.setPaused(paused), [paused]);
 
   // Escape steps back: cancel a move, then drop the active tool, then clear the inspection.
   useEffect(() => {
@@ -129,20 +130,20 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
       setStatus({ text: (t) => t.seedMissing, invalid: true });
       return;
     }
-    telemetry.leaving(world, 'generate');
+    telemetry?.leaving(world, 'generate');
     onGenerate(value);
   }
 
   function randomSeed() {
     if (waveInProgress) return;
     const [value] = crypto.getRandomValues(new Uint32Array(1));
-    telemetry.leaving(world, 'generate');
+    telemetry?.leaving(world, 'generate');
     onGenerate(`LAB-${value.toString(36).toUpperCase().padStart(7, '0')}`);
   }
 
   function loadDailySeed() {
     if (waveInProgress) return;
-    telemetry.leaving(world, 'generate');
+    telemetry?.leaving(world, 'generate');
     onGenerate(dailySeed(new Date()));
   }
 
@@ -256,7 +257,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
 
   function continueTier() {
     if (!world.dispatch({ type: 'next-tier' })) return;
-    telemetry.tierContinued();
+    telemetry?.tierContinued();
     const next = world.stats();
     setStats(next);
     setSelected(null);
@@ -270,7 +271,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
 
   function launchWave() {
     if (!nextWave || !world.dispatch({ type: 'start-wave' })) return;
-    telemetry.waveLaunched(world);
+    telemetry?.waveLaunched(world);
     setStats(world.stats());
     setMoving(false);
     setPaused(false);
@@ -282,7 +283,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
   }
 
   function restartWaves() {
-    telemetry.leaving(world, 'restart');
+    telemetry?.leaving(world, 'restart');
     world.dispatch({ type: 'restart-waves' });
     setStats(world.stats());
     setSelected(null);
@@ -391,6 +392,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
           <li><MonsterIcon species="standard" /> {t.legendItems.monster}</li>
           <li><Icon name="crown" /> {t.legendItems.elite}</li>
           <li><MonsterIcon species="boss" /> {t.legendItems.boss}</li>
+          <Privacy />
         </ul>
       </section>
 

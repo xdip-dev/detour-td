@@ -4,6 +4,8 @@ import { SCHEMA_VERSION } from './events';
 import type { AnalyticsSink, Environment } from './events';
 
 interface PostHogClient extends CaptureClient {
+  opt_in_capturing(options: { captureEventName: false }): void;
+  opt_out_capturing(): void;
   register(properties: Record<string, unknown>): void;
 }
 
@@ -13,26 +15,56 @@ function isLocalHost(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost');
 }
 
-/**
- * Loads PostHog from its CDN and returns the sink game events go to. Collection stays off
- * without a real token, and off on a local build unless `VITE_POSTHOG_DEBUG=true`. The
- * returned sink is always safe to call, whether the SDK loads late, fails or never starts.
- */
-export function startPostHog(meta: { gameVersion: string; environment: Environment }): AnalyticsSink {
-  const buffer = new BufferedCapture();
-  const sink: AnalyticsSink = (event) => buffer.capture(event.name, { ...event.properties });
+const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN?.trim();
+const host = import.meta.env.VITE_POSTHOG_HOST?.trim().replace(/\/$/, '');
+const debug = import.meta.env.VITE_POSTHOG_DEBUG === 'true';
+const local = !import.meta.env.PROD || isLocalHost(window.location.hostname);
+export const analyticsAvailable = Boolean(
+  token?.startsWith('phc_') && token !== 'phc_replace_me' && host && HOSTS.includes(host) && (!local || debug),
+);
 
-  const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN?.trim();
-  const host = import.meta.env.VITE_POSTHOG_HOST?.trim().replace(/\/$/, '');
-  const debug = import.meta.env.VITE_POSTHOG_DEBUG === 'true';
-  const local = !import.meta.env.PROD || isLocalHost(window.location.hostname);
-  if (!token || !token.startsWith('phc_') || token === 'phc_replace_me' || !host || !HOSTS.includes(host) || (local && !debug) || 'posthog' in window) {
-    buffer.fail();
+let buffer: BufferedCapture | null = null;
+let client: PostHogClient | null = null;
+
+let metadata: Record<string, unknown> = {};
+
+function connect(): void {
+  if (!client) return;
+  try {
+    if (!buffer) {
+      client.opt_out_capturing();
+      return;
+    }
+    client.opt_in_capturing({ captureEventName: false });
+    client.register(metadata);
+    client.capture('$pageview', {});
+    buffer.ready(client);
+  } catch {
+    buffer?.fail();
+  }
+}
+
+export function stopPostHog(): void {
+  buffer?.fail();
+  buffer = null;
+  connect();
+}
+
+export function startPostHog(meta: { gameVersion: string; environment: Environment }): AnalyticsSink {
+  const sink: AnalyticsSink = event => buffer?.capture(event.name, { ...event.properties });
+  if (!analyticsAvailable || !host || buffer) return sink;
+  metadata = { schema_version: SCHEMA_VERSION, game_version: meta.gameVersion, environment: meta.environment };
+  buffer = new BufferedCapture();
+  if (client) {
+    connect();
     return sink;
   }
+  if ('posthog' in window) return sink;
 
   const options = {
     api_host: host,
+    request_batching: false,
+    before_send: (event: unknown) => buffer ? event : null,
     person_profiles: 'identified_only',
     autocapture: false,
     // Sent by hand once the environment is registered, so the page view carries it too.
@@ -46,15 +78,9 @@ export function startPostHog(meta: { gameVersion: string; environment: Environme
     disable_session_recording: true,
     disable_surveys: true,
     debug,
-    loaded(client: PostHogClient) {
-      try {
-        client.register({ schema_version: SCHEMA_VERSION, game_version: meta.gameVersion, environment: meta.environment });
-        client.capture('$pageview', {});
-      } catch {
-        buffer.fail();
-        return;
-      }
-      buffer.ready(client);
+    loaded(sdk: PostHogClient) {
+      client = sdk;
+      connect();
     },
   };
 
@@ -66,7 +92,7 @@ export function startPostHog(meta: { gameVersion: string; environment: Environme
   script.async = true;
   script.crossOrigin = 'anonymous';
   script.src = host.replace('.i.posthog.com', '-assets.i.posthog.com') + '/static/array.js';
-  script.onerror = () => buffer.fail();
+  script.onerror = () => buffer?.fail();
   document.head.appendChild(script);
   return sink;
 }

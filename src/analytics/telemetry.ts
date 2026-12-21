@@ -71,6 +71,8 @@ export class GameTelemetry {
     const stats = world.stats();
     let game = this.game?.world === world ? this.game : null;
     if (!game) {
+      // Consent granted mid-run only covers the next fresh start.
+      if (stats.tier !== 1 || stats.wave !== 1) return;
       game = {
         id: this.options.newId(), world, seed: world.map.seed, startedAt: now, pausedBefore: this.pausedNow(now),
         tier: stats.tier, wave: stats.wave, inWave: false, waveStartTick: 0, prepMs: 0,

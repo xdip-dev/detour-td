@@ -1,6 +1,6 @@
 import { version } from '../../package.json';
 import type { Environment } from './events';
-import { startPostHog } from './posthog';
+import { analyticsAvailable, startPostHog, stopPostHog } from './posthog';
 import { GameTelemetry } from './telemetry';
 
 /** Milliseconds the page has been visible: time spent in a hidden tab does not count. */
@@ -29,11 +29,66 @@ function newId(): string {
 
 const environment: Environment = import.meta.env.PROD ? 'production' : 'development';
 
-/** The page's one telemetry instance, alive across map changes so replays stay linked. */
-export const telemetry = new GameTelemetry({
-  sink: startPostHog({ gameVersion: version, environment }),
-  now: visibleClock(),
-  newId,
-  gameVersion: version,
-  environment,
-});
+const choiceKey = 'detourtd.analytics.v1';
+export type Consent = 'accepted' | 'declined';
+const listeners = new Set<() => void>();
+let choice: Consent | null = null;
+let clock: ReturnType<typeof visibleClock> | undefined;
+export let telemetry: GameTelemetry | undefined;
+
+export function getConsent() {
+  return choice;
+}
+
+export function subscribeConsent(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function applyConsent(next: Consent | null) {
+  if (choice === next) return;
+  choice = next;
+  if (next === 'accepted' && analyticsAvailable) {
+    clock ??= visibleClock();
+    telemetry = new GameTelemetry({
+      sink: startPostHog({ gameVersion: version, environment }),
+      now: clock,
+      newId,
+      gameVersion: version,
+      environment,
+    });
+  } else {
+    telemetry = undefined;
+    stopPostHog();
+  }
+  listeners.forEach(listener => listener());
+}
+
+export function chooseConsent(next: Consent) {
+  try {
+    window.localStorage.setItem(choiceKey, next);
+  } catch {
+    // When storage is blocked, the choice applies to this page only.
+  }
+  applyConsent(next);
+}
+
+function restoreConsent() {
+  let saved: string | null = null;
+  try {
+    saved = window.localStorage.getItem(choiceKey);
+  } catch {
+    // No readable decision means no consent.
+  }
+  applyConsent(saved === 'accepted' || saved === 'declined' ? saved : null);
+}
+
+if (analyticsAvailable) {
+  restoreConsent();
+  window.addEventListener('storage', event => {
+    if (event.key === choiceKey || event.key === null) restoreConsent();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) restoreConsent();
+  });
+}
