@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
+import { telemetry } from '../analytics';
 import { cellPoint } from '../game/grid';
 import { DEFAULT_SEED, ECONOMY, GAME, LIMITS, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
 import type { TowerKind, UpgradeTrack } from '../game/config';
@@ -98,6 +99,13 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
   const tool: BuildTool = moving ? 'move' : toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : 'select';
   const inspected = selected === null ? undefined : world.structureAt(selected);
   const counts = world.structureCounts;
+  const publishStats = useCallback((next: RunStats) => {
+    telemetry.observe(world);
+    setStats(next);
+  }, [world]);
+
+  useEffect(() => telemetry.mapReady(world), [world]);
+  useEffect(() => telemetry.setPaused(paused), [paused]);
 
   // Escape steps back: cancel a move, then drop the active tool, then clear the inspection.
   useEffect(() => {
@@ -121,17 +129,20 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
       setStatus({ text: (t) => t.seedMissing, invalid: true });
       return;
     }
+    telemetry.leaving(world, 'generate');
     onGenerate(value);
   }
 
   function randomSeed() {
     if (waveInProgress) return;
     const [value] = crypto.getRandomValues(new Uint32Array(1));
+    telemetry.leaving(world, 'generate');
     onGenerate(`LAB-${value.toString(36).toUpperCase().padStart(7, '0')}`);
   }
 
   function loadDailySeed() {
     if (waveInProgress) return;
+    telemetry.leaving(world, 'generate');
     onGenerate(dailySeed(new Date()));
   }
 
@@ -245,6 +256,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
 
   function continueTier() {
     if (!world.dispatch({ type: 'next-tier' })) return;
+    telemetry.tierContinued();
     const next = world.stats();
     setStats(next);
     setSelected(null);
@@ -258,6 +270,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
 
   function launchWave() {
     if (!nextWave || !world.dispatch({ type: 'start-wave' })) return;
+    telemetry.waveLaunched(world);
     setStats(world.stats());
     setMoving(false);
     setPaused(false);
@@ -269,6 +282,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
   }
 
   function restartWaves() {
+    telemetry.leaving(world, 'restart');
     world.dispatch({ type: 'restart-waves' });
     setStats(world.stats());
     setSelected(null);
@@ -330,7 +344,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
         </div>
         <p className="sr-only" id="grid-instructions">{t.gridInstructions}</p>
         <div className="board-stage">
-          <MazeBoard speed={speed} locked={locked} world={world} tool={tool} selected={inspected ? selected : null} showRoute={showRoute} paused={paused} onEdit={edit} onStats={setStats} />
+          <MazeBoard speed={speed} locked={locked} world={world} tool={tool} selected={inspected ? selected : null} showRoute={showRoute} paused={paused} onEdit={edit} onStats={publishStats} />
           {selectedPoint && !moving && <Inspector world={world} structure={inspected} cell={selected} locked={locked} moving={moving} wave={stats.wave} waveInProgress={waveInProgress}
             anchor={{ x: selectedPoint.x, y: selectedPoint.y, width: map.width, height: map.height }}
             onClose={() => { setSelected(null); setMoving(false); }}

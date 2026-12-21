@@ -109,6 +109,10 @@ export interface RunStats {
   readonly livesGained: number;
   readonly livesLost: number;
   readonly waveTally: WaveTally;
+  /** Gold debited by accepted commands since the run began: builds, demolitions, upgrades, purchases. */
+  readonly goldSpent: number;
+  /** Gold returned by removals since the run began; wave rewards are not refunds. */
+  readonly goldRefunded: number;
 }
 
 /** Absorbs rounding when a move ends on a cell centre. */
@@ -156,6 +160,8 @@ export class MazeWorld {
   private livesGained = 0;
   private livesLost = 0;
   private tally: WaveTally = EMPTY_TALLY;
+  private goldSpent = 0;
+  private goldRefunded = 0;
 
   /** Plays `waves` in order, the game's own by default; tests pass waves of their own. */
   constructor(map: MazeMap, private readonly waves: readonly Wave[] = WAVES) {
@@ -175,6 +181,10 @@ export class MazeWorld {
   get navigation(): Navigation { return this.nav; }
   get revision(): number { return this.edits; }
   get runRevision(): number { return this.restarts; }
+  /** Simulation ticks played since the run began; they only advance during a wave. */
+  get ticks(): number { return this.tick; }
+  /** Waves in a palier. */
+  get wavesPerTier(): number { return this.waves.length; }
 
   towerAt(cell: number): TowerKind | undefined {
     return this.towers.get(cell)?.kind;
@@ -227,6 +237,8 @@ export class MazeWorld {
       livesGained: this.livesGained,
       livesLost: this.livesLost,
       waveTally: this.tally,
+      goldSpent: this.goldSpent,
+      goldRefunded: this.goldRefunded,
     };
   }
 
@@ -267,7 +279,7 @@ export class MazeWorld {
     if (command.type === 'buy') {
       const proposal = this.proposeBuy(command.item);
       if (proposal.result === 'ok') {
-        this.gold -= proposal.cost;
+        this.spend(proposal.cost);
         this.stock[command.item]--;
         if (command.item === 'towerSlot') this.towerSlots++;
         this.edits++;
@@ -278,7 +290,7 @@ export class MazeWorld {
     if (command.type === 'upgrade') {
       const proposal = this.proposeUpgrade(command.cell, command.track);
       if (proposal.result === 'ok') {
-        this.gold -= proposal.cost;
+        this.spend(proposal.cost);
         proposal.tower.levels = { ...proposal.tower.levels, [command.track]: proposal.tower.levels[command.track] + 1 };
         this.edits++;
       }
@@ -287,7 +299,11 @@ export class MazeWorld {
 
     const proposal = this.propose(command);
     if (proposal.result === 'ok') {
-      this.gold += proposal.goldChange;
+      if (proposal.goldChange < 0) this.spend(-proposal.goldChange);
+      else {
+        this.gold += proposal.goldChange;
+        this.goldRefunded += proposal.goldChange;
+      }
       this.currentMap = proposal.map;
       this.placed = proposal.obstacles;
       this.nav = proposal.nav;
@@ -383,6 +399,13 @@ export class MazeWorld {
     this.livesGained = 0;
     this.livesLost = 0;
     this.tally = EMPTY_TALLY;
+    this.goldSpent = 0;
+    this.goldRefunded = 0;
+  }
+
+  private spend(cost: number): void {
+    this.gold -= cost;
+    this.goldSpent += cost;
   }
 
   private spawnEnemy(): void {
