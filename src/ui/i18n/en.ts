@@ -235,6 +235,7 @@ export const en: Texts = {
   tierRule: (tier, hpFactor) => `Tier ${tier}: monster HP ×${rate(hpFactor)}, respawns included.`,
   waveReward: (gold) => `+${gold} gold per cleared wave, no gold bounty for kills.`,
   waveProgram: 'Wave schedule',
+  closeWaves: 'Close',
   livesRule: (lives) => `Each kill earns you the monster’s lives (${lives} by default) and it respawns at full health. Each monster that reaches the exit costs you as many lives.`,
 
   // Inspector

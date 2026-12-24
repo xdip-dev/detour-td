@@ -486,6 +486,10 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
 function useDropdown() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    root.current?.querySelector<HTMLButtonElement>('.wave-menu-toggle')?.focus();
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -495,8 +499,7 @@ function useDropdown() {
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return;
       event.stopImmediatePropagation();
-      setOpen(false);
-      root.current?.querySelector<HTMLButtonElement>('.wave-menu-toggle')?.focus();
+      close();
     }
     document.addEventListener('pointerdown', onPointer);
     window.addEventListener('keydown', onKey, true);
@@ -504,9 +507,9 @@ function useDropdown() {
       document.removeEventListener('pointerdown', onPointer);
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [open]);
+  }, [open, close]);
 
-  return { open, setOpen, root };
+  return { open, setOpen, close, root };
 }
 
 function StatsDialog({ world, wave, waveInProgress, onSelect }: { world: MazeWorld; wave: number; waveInProgress: boolean; onSelect: (cell: number) => void }) {
@@ -599,7 +602,7 @@ function StatsDialog({ world, wave, waveInProgress, onSelect }: { world: MazeWor
 
 function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: boolean }) {
   const t = useTexts();
-  const { open, setOpen, root } = useDropdown();
+  const { open, setOpen, close, root } = useDropdown();
 
   return (
     <div className="wave-menu" ref={root}>
@@ -607,27 +610,33 @@ function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: 
         {t.waves} <Icon name="chevron" size={14} />
       </button>
       {open && <div className="wave-menu-panel" id="wave-menu-panel">
-        {(waveInProgress || stats.wave > 0) && <dl className="wave-tally" aria-label={t.waveReport(stats.wave)}>
-          <div><dt>{t.waveName(stats.wave)}</dt><dd>{waveInProgress ? t.running : t.done}</dd></div>
-          <div><dt>{t.kills}</dt><dd>{stats.waveTally.kills}</dd></div>
-          <div><dt>{t.exits}</dt><dd>{stats.waveTally.exits}</dd></div>
-          <div><dt>{t.livesBalanceShort}</dt><dd>{signed(stats.waveTally.livesGained - stats.waveTally.livesLost)}</dd></div>
-        </dl>}
-        {stats.tier > 1 && <p className="wave-tier">{t.tierRule(stats.tier, tierHpFactor(stats.tier))}</p>}
-        <p className="wave-rewards">{t.waveReward(ECONOMY.waveReward)}</p>
-        <ol className="wave-list" aria-label={t.waveProgram}>
-          {WAVES.map((_, index) => {
-            const inProgress = waveInProgress && stats.wave === index + 1;
-            const done = index < tierCompleted(stats);
-            return (
-              <li className={`wave-option${done ? ' is-done' : ''}`} key={index} aria-current={inProgress ? 'step' : undefined}>
-                <span className="wave-number">{done ? '✓' : index + 1}</span>
-                <WaveDescription wave={index} tier={stats.tier} />
-              </li>
-            );
-          })}
-        </ol>
-        <p className="lives-rule">{t.livesRule(GAME.defaultMonsterLives)}</p>
+        <header className="wave-menu-head">
+          <h2>{t.waveProgram}</h2>
+          <button type="button" className="secondary" onClick={close}><Icon name="close" size={14} /> {t.closeWaves}</button>
+        </header>
+        <div className="wave-menu-scroll">
+          {(waveInProgress || stats.wave > 0) && <dl className="wave-tally" aria-label={t.waveReport(stats.wave)}>
+            <div><dt>{t.waveName(stats.wave)}</dt><dd>{waveInProgress ? t.running : t.done}</dd></div>
+            <div><dt>{t.kills}</dt><dd>{stats.waveTally.kills}</dd></div>
+            <div><dt>{t.exits}</dt><dd>{stats.waveTally.exits}</dd></div>
+            <div><dt>{t.livesBalanceShort}</dt><dd>{signed(stats.waveTally.livesGained - stats.waveTally.livesLost)}</dd></div>
+          </dl>}
+          {stats.tier > 1 && <p className="wave-tier">{t.tierRule(stats.tier, tierHpFactor(stats.tier))}</p>}
+          <p className="wave-rewards">{t.waveReward(ECONOMY.waveReward)}</p>
+          <ol className="wave-list" aria-label={t.waveProgram}>
+            {WAVES.map((_, index) => {
+              const inProgress = waveInProgress && stats.wave === index + 1;
+              const done = index < tierCompleted(stats);
+              return (
+                <li className={`wave-option${done ? ' is-done' : ''}`} key={index} aria-current={inProgress ? 'step' : undefined}>
+                  <span className="wave-number">{done ? '✓' : index + 1}</span>
+                  <WaveDescription wave={index} tier={stats.tier} />
+                </li>
+              );
+            })}
+          </ol>
+          <p className="lives-rule">{t.livesRule(GAME.defaultMonsterLives)}</p>
+        </div>
       </div>}
     </div>
   );

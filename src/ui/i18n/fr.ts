@@ -248,6 +248,7 @@ export const fr = {
   tierRule: (tier: number, hpFactor: number) => `Palier ${tier} : PV des monstres ×${rate(hpFactor)}, réapparitions comprises.`,
   waveReward: (gold: number) => `+${gold} or par vague terminée, aucune prime d’or par élimination.`,
   waveProgram: 'Programme des vagues',
+  closeWaves: 'Fermer',
   livesRule: (lives: number) => `Chaque élimination rend les vies du monstre (${lives} par défaut) et il réapparaît à pleine vie. Chaque monstre qui atteint la sortie coûte autant de vies.`,
 
   // Inspector
