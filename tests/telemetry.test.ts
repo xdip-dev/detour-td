@@ -109,7 +109,8 @@ describe('game telemetry', () => {
     expect(page.names()).toEqual(['game_started', 'wave_started']);
     const started = page.last('game_started');
     expect(started).toEqual({ schema_version: SCHEMA_VERSION, game_version: 'test', environment: 'development',
-      game_id: 'game-1', seed: 'C', tier: 1, wave: 1, waves_per_tier: TEST_WAVES.length });
+      game_id: 'game-1', seed: 'C', tier: 1, wave: 1, waves_per_tier: TEST_WAVES.length,
+      natural_path_length: page.world.navigation.distance });
     expect(page.last('wave_started')).toMatchObject({ game_id: 'game-1', seed: 'C', prep_ms: 3000 });
   });
 
@@ -284,6 +285,44 @@ describe('game telemetry', () => {
       expect(properties.tier).toBeGreaterThanOrEqual(1);
       expect(properties.wave).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it('reports upgrades, demolitions and combat speed, and the map as generated', () => {
+    const page = new Page();
+    const { world } = page;
+    const natural = world.navigation.distance;
+    const cells = [ROW_1 + 1, ROW_1 + 3];
+    state(world).gold = 2 * ECONOMY.towerCost + 3 * upgradeCost(0) + ECONOMY.rockRemovalCost + ECONOMY.wallCost;
+    for (const cell of cells) expect(world.dispatch({ type: 'place', cell, tower: 'long' })).toBe('ok');
+    for (const cell of cells) expect(world.dispatch({ type: 'upgrade', cell, track: 'damage' })).toBe('ok');
+    expect(world.dispatch({ type: 'upgrade', cell: cells[0], track: 'speed' })).toBe('ok');
+    expect(world.dispatch({ type: 'break-rock', cell: LENGTH * 3 - 1 })).toBe('ok');
+    // A wall on the route forces a detour, which the natural length ignores.
+    expect(world.dispatch({ type: 'place', cell: 5 })).toBe('ok');
+    expect(world.navigation.distance).toBeGreaterThan(natural);
+    page.telemetry.setSpeed(5);
+    page.launch();
+    expect(page.last('wave_started')).toMatchObject({ damage_level_long: 2, speed_level_long: 1, damage_level_dual: 0,
+      rocks_broken: 1, combat_speed: 5, natural_path_length: natural });
+    page.telemetry.setSpeed(10);
+    page.play();
+    expect(page.last('wave_completed')).toMatchObject({ combat_speed: 10 });
+  });
+
+  it('reports leaving the page only while a game is under way, without ending it', () => {
+    const page = new Page();
+    page.telemetry.pageLeft();
+    expect(page.events).toEqual([]);
+    page.launch();
+    page.play(3);
+    page.telemetry.pageLeft();
+    expect(page.last('game_left')).toMatchObject({ game_id: 'game-1', phase: 'wave', completed_waves: 0 });
+    // The browser may restore the page: the wave still gets its report.
+    state(page.world).lives = 1;
+    page.play();
+    expect(page.last('wave_completed')).toMatchObject({ game_id: 'game-1', result: 'defeat' });
+    page.telemetry.pageLeft();
+    expect(page.names().filter(name => name === 'game_left')).toHaveLength(1);
   });
 
   it('never lets a failing sink stop the game', () => {

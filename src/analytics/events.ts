@@ -1,7 +1,7 @@
 import type { TowerKind } from '../game/config';
 
 /** Bumped whenever an event or property changes meaning, so reports can tell versions apart. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export type Environment = 'production' | 'development';
 
@@ -17,6 +17,8 @@ export interface GameContext {
   readonly tier: number;
   readonly wave: number;
   readonly waves_per_tier: number;
+  /** Route length of the map before anything is built, to compare maps. */
+  readonly natural_path_length: number;
 }
 
 /** The defense as it stands, read at the start and at the end of every wave. */
@@ -28,7 +30,8 @@ export type DefenseState = {
   /** Walls only: towers and ruins excluded. */
   readonly wall_count: number;
   readonly tower_limit: number;
-} & PerTower<'tower_count'>;
+  readonly rocks_broken: number;
+} & PerTower<'tower_count'> & PerTower<'damage_level'> & PerTower<'speed_level'>;
 
 export type WaveReport = DefenseState & PerTower<'damage'> & {
   readonly result: 'cleared' | 'defeat';
@@ -40,6 +43,7 @@ export type WaveReport = DefenseState & PerTower<'damage'> & {
   readonly gold_refunded: number;
   readonly prep_ms: number;
   readonly combat_ms: number;
+  readonly combat_speed: number;
 };
 
 export interface GameReport {
@@ -61,11 +65,14 @@ export interface Relaunch {
 
 export interface GameEvents {
   readonly game_started: Partial<Relaunch>;
-  readonly wave_started: DefenseState & { readonly prep_ms: number };
+  /** `combat_speed` is the multiplier at launch; on `wave_completed`, the one in use at the end. */
+  readonly wave_started: DefenseState & { readonly prep_ms: number; readonly combat_speed: number };
   readonly wave_completed: WaveReport;
   readonly tier_completed: { readonly completed_waves: number; readonly lives: number; readonly gold: number };
   readonly game_over: GameReport;
   readonly game_abandoned: GameReport & { readonly phase: 'preparation' | 'wave'; readonly reason: 'restart' | 'generate' };
+  /** The page is closing or reloading with a game under way; a page restored by the browser may resume it. */
+  readonly game_left: GameReport & { readonly phase: 'preparation' | 'wave' | 'victory' };
   readonly game_restarted: Relaunch & { readonly previous_result: PreviousResult };
 }
 

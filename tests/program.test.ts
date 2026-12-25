@@ -9,8 +9,8 @@ describe('program of the eight waves', () => {
   const spawns = (wave: number) => waveSchedule(WAVES[wave - 1]).map(({ species, tick }) => [tick, species]);
   const every = (ticks: number, species: SpeciesId[]) => species.map((id, i) => [i * ticks, id]);
 
-  it('keeps 84 monsters per palier, in waves of the planned size', () => {
-    expect(WAVES.map(wave => waveSchedule(wave).length)).toEqual([8, 12, 10, 8, 10, 32, 3, 1]);
+  it('keeps 82 monsters per palier, in waves of the planned size', () => {
+    expect(WAVES.map(wave => waveSchedule(wave).length)).toEqual([8, 12, 10, 8, 8, 32, 3, 1]);
   });
 
   it('opens waves 3 and 4 with the new monster, every rank in place', () => {
@@ -34,21 +34,21 @@ describe('program of the eight waves', () => {
     expect(spawns(6)).toEqual(expected);
   });
 
-  it('leaves the other waves unchanged', () => {
+  it('plays the other waves as planned', () => {
     expect(spawns(1)).toEqual(every(36, Array(8).fill('standard')));
     expect(spawns(2)).toEqual(every(24, Array(12).fill('fast')));
-    expect(spawns(5)).toEqual(every(15, Array(10).fill('standard')));
+    expect(spawns(5)).toEqual(every(30, Array(8).fill('standard')));
     expect(spawns(7)).toEqual(every(70, Array(3).fill('heavy')));
     expect(spawns(8)).toEqual([[0, 'boss']]);
     for (const wave of [5, 7]) for (const spawn of waveSchedule(WAVES[wave - 1])) expect(spawn.modifiers).toEqual(['elite', 'armored']);
     for (const wave of [1, 2, 3, 4, 6, 8]) for (const spawn of waveSchedule(WAVES[wave - 1])) expect(spawn.modifiers).toBeUndefined();
   });
 
-  it('gives both new monsters 30 HP, 60 on palier 2 and 84 after a first kill there', () => {
+  it('gives both new monsters 300 HP, 600 on palier 2 and 840 after a first kill there', () => {
     for (const species of ['charger', 'blinker'] as const) {
-      expect(monsterStats({ species })).toMatchObject({ hp: 30, armor: 0, lives: 1 });
-      expect(monsterStats({ species }, 2)).toEqual({ ...monsterStats({ species }), hp: 60 });
-      expect(respawnHp(monsterStats({ species }, 2).hp, 1)).toBe(84);
+      expect(monsterStats({ species })).toMatchObject({ hp: 300, armor: 0, lives: 1 });
+      expect(monsterStats({ species }, 2)).toEqual({ ...monsterStats({ species }), hp: 600 });
+      expect(respawnHp(monsterStats({ species }, 2).hp, 1)).toBe(840);
     }
   });
 });

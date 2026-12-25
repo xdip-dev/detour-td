@@ -49,13 +49,27 @@ function blast(g: Graphics, center: Point, range: number, t: number) {
   spark(g, x, y - 5, 11 * fade, 0xffdb53, fade ** 2);
 }
 
+/** A ring of ice crystals spreads to the edge of the slowed zone, thin enough to keep the route readable. */
+function nova(g: Graphics, center: Point, range: number, t: number) {
+  const fade = 1 - t;
+  const radius = range * (1 - 0.8 * fade ** 3);
+  const count = 32;
+  for (let i = 0; i < count; i++) {
+    const a = i * Math.PI * 2 / count;
+    const x = center.x + Math.cos(a) * radius, y = center.y + Math.sin(a) * radius;
+    if (i % 4 === 0) spark(g, Math.round(x), Math.round(y), 5, 0x8ddfff, fade);
+    else pixel(g, x, y, i % 2 === 0 ? 4 : 3, i % 2 === 0 ? 0x408df3 : 0xc3f7ff, fade * 0.8);
+  }
+  spark(g, center.x, center.y - 7, 8 * fade, 0xa2edff, fade);
+}
+
 /** Damage is instant. Light the hit point immediately, then animate the residual energy. */
-export function drawShot(g: Graphics, kind: TowerKind, origin: Point, target: Point, t: number, barrel: number, blastRange: number) {
+export function drawShot(g: Graphics, kind: TowerKind, origin: Point, target: Point, t: number, barrel: number, range: number) {
   const fade = 1 - t;
   const { x, y } = target;
   switch (kind) {
     case 'short':
-      blast(g, origin, blastRange, t);
+      blast(g, origin, range, t);
       break;
     case 'long': {
       const eye = { x: origin.x, y: origin.y - 4 };
@@ -85,24 +99,7 @@ export function drawShot(g: Graphics, kind: TowerKind, origin: Point, target: Po
       break;
     }
     case 'freeze': {
-      const crystal = { x: origin.x, y: origin.y - 7 };
-      spark(g, crystal.x, crystal.y, 7 * fade, 0xa2edff, fade);
-      // A trail of ice crystals breaks up into six radial shards.
-      const count = Math.ceil(Math.hypot(x - crystal.x, y - crystal.y) / 9);
-      for (let i = 0; i < count; i++) {
-        const u = (i + t) / count;
-        const px = crystal.x + (x - crystal.x) * u, py = crystal.y + (y - crystal.y) * u;
-        pixel(g, px, py, 5, 0x408df3, fade);
-        if (i % 2 === 0) spark(g, Math.round(px), Math.round(py), 4, 0x8ddfff, fade);
-        else pixel(g, px, py - 1, 3, 0xc3f7ff, fade);
-      }
-      for (let i = 0; i < 6; i++) {
-        const a = i * Math.PI / 3 + Math.PI / 2;
-        const dx = Math.cos(a), dy = Math.sin(a), r = 5 + t * 11;
-        pixel(g, x + dx * r, y + dy * r, 4, 0x5bcaff, fade);
-        pixel(g, x + dx * (r + 2), y + dy * (r + 2), 2, 0xf0ffff, fade);
-      }
-      spark(g, x, y, 6 * fade, 0xbfeaff, fade);
+      nova(g, origin, range, t);
       break;
     }
   }

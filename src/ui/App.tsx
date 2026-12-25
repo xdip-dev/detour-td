@@ -107,6 +107,12 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
 
   useEffect(() => telemetry?.mapReady(world), [world]);
   useEffect(() => telemetry?.setPaused(paused), [paused]);
+  useEffect(() => telemetry?.setSpeed(speed), [speed]);
+  useEffect(() => {
+    const leave = () => telemetry?.pageLeft();
+    window.addEventListener('pagehide', leave);
+    return () => window.removeEventListener('pagehide', leave);
+  }, []);
 
   // Escape steps back: cancel a move, then drop the active tool, then clear the inspection.
   useEffect(() => {
@@ -271,6 +277,8 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
 
   function launchWave() {
     if (!nextWave || !world.dispatch({ type: 'start-wave' })) return;
+    // Consent may have created the telemetry after the speed was chosen.
+    telemetry?.setSpeed(speed);
     telemetry?.waveLaunched(world);
     setStats(world.stats());
     setMoving(false);
@@ -439,7 +447,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
                         {t.towerSummary(tower.range, tower.damage, 'targets' in tower ? tower.targets : undefined, tower.shotsPerSecond)}
                       </small>
                       {kind === 'freeze' && <small>{t.freezeEffect(TOWERS.freeze.slowFraction, TOWERS.freeze.slowSeconds)}</small>}
-                      {kind === 'short' && <small>{t.blastEffect}</small>}
+                      {!('targets' in tower) && <small>{t.blastEffect}</small>}
                     </span>
                   </button>
                 );

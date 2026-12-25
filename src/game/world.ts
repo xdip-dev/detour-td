@@ -140,6 +140,8 @@ export class MazeWorld {
   private readonly originalMap: MazeMap;
   private currentMap: MazeMap;
   private readonly waypoints: readonly number[];
+  /** Route length of the generated map, before anything is built or demolished. */
+  readonly naturalDistance: number;
   private placed = new Set<number>();
   private readonly towers = new Map<number, Tower>();
   private nav: Navigation;
@@ -171,6 +173,7 @@ export class MazeWorld {
     const nav = buildNavigation(map, this.placed);
     if (!nav) throw new Error('The map must have a complete route.');
     this.nav = nav;
+    this.naturalDistance = nav.distance;
   }
 
   get combatOutcomes(): readonly CombatOutcome[] { return this.outcomes; }
@@ -204,6 +207,11 @@ export class MazeWorld {
 
   get structureCounts(): { readonly walls: number; readonly towers: number } {
     return { walls: this.placed.size - this.towers.size, towers: this.towers.size };
+  }
+
+  /** Rocks demolished since the run began. */
+  get rocksBroken(): number {
+    return this.originalMap.terrain.size - this.currentMap.terrain.size;
   }
 
   get towerLimit(): number {
@@ -425,7 +433,7 @@ export class MazeWorld {
     const wounded = new Set<Monster>();
     for (const [cell, tower] of this.towers) {
       if (this.tick < tower.readyAt) continue;
-      // The explosion has no target limit: it hits every enemy in range, centred on the tower.
+      // The explosion and the freeze have no target limit: they hit every enemy in range, centred on the tower.
       const { damage, range, shotsPerSecond, targets: limit } = towerStats(TOWERS[tower.kind], tower.levels);
       const center = cellPoint(this.map, cell);
       const hit: Hit = tower.kind === 'freeze'

@@ -1,10 +1,11 @@
 import { SIMULATION, TOWERS } from '../game/config';
-import type { TowerKind } from '../game/config';
+import type { TowerKind, UpgradeTrack } from '../game/config';
 import type { MazeWorld } from '../game/world';
 import { SCHEMA_VERSION } from './events';
 import type { AnalyticsEvent, AnalyticsSink, DefenseState, Environment, GameContext, GameEventName, GameEvents, GameReport, PreviousResult } from './events';
 
 const TOWER_KINDS = Object.keys(TOWERS) as TowerKind[];
+const UPGRADE_TRACKS: readonly UpgradeTrack[] = ['damage', 'speed'];
 
 export interface TelemetryOptions {
   readonly sink: AnalyticsSink;
@@ -52,6 +53,7 @@ export class GameTelemetry {
   private prepStartedAt: number;
   private pausedTotal = 0;
   private pausedSince: number | null = null;
+  private speed = 1;
 
   constructor(private readonly options: TelemetryOptions) {
     this.prepStartedAt = options.now();
@@ -94,7 +96,7 @@ export class GameTelemetry {
     game.inWave = true;
     game.waveStartTick = world.ticks;
     game.prepMs = prepMs;
-    this.emit('wave_started', { ...this.defense(world), prep_ms: prepMs });
+    this.emit('wave_started', { ...this.defense(world), prep_ms: prepMs, combat_speed: this.speed });
   }
 
   /** Call whenever the world may have moved on, typically after each published stats change. */
@@ -122,6 +124,7 @@ export class GameTelemetry {
       gold_refunded: stats.goldRefunded - game.refundedBefore,
       prep_ms: game.prepMs,
       combat_ms: Math.round((world.ticks - game.waveStartTick) * 1000 / SIMULATION.tickRate),
+      combat_speed: this.speed,
     });
     game.spentBefore = stats.goldSpent;
     game.refundedBefore = stats.goldRefunded;
@@ -156,6 +159,18 @@ export class GameTelemetry {
     if (reason === 'restart') this.prepStartedAt = this.options.now();
   }
 
+  /** Call when the page is being closed or reloaded. The game stays open: the browser may restore the page. */
+  pageLeft(): void {
+    const world = this.game?.world;
+    if (!world) return;
+    const { phase } = world.stats();
+    if (phase !== 'defeat') this.emit('game_left', { ...this.report(world), phase });
+  }
+
+  setSpeed(speed: number): void {
+    this.speed = speed;
+  }
+
   setPaused(paused: boolean): void {
     const now = this.options.now();
     if (paused && this.pausedSince === null) this.pausedSince = now;
@@ -181,13 +196,19 @@ export class GameTelemetry {
     const counts = Object.fromEntries(TOWER_KINDS.map(kind => [
       `tower_count_${kind}`, towers.filter(tower => tower.kind === kind).length,
     ])) as Record<`tower_count_${TowerKind}`, number>;
+    const levels = Object.fromEntries(TOWER_KINDS.flatMap(kind => UPGRADE_TRACKS.map(track => [
+      `${track}_level_${kind}`,
+      towers.filter(tower => tower.kind === kind).reduce((sum, tower) => sum + tower.levels[track], 0),
+    ]))) as Record<`${UpgradeTrack}_level_${TowerKind}`, number>;
     return {
       lives: stats.lives,
       gold: stats.gold,
       path_length: world.navigation.distance,
       wall_count: world.structureCounts.walls,
       tower_limit: stats.towerLimit,
+      rocks_broken: world.rocksBroken,
       ...counts,
+      ...levels,
     };
   }
 
@@ -215,6 +236,7 @@ export class GameTelemetry {
       tier: game.tier,
       wave: game.wave,
       waves_per_tier: game.world.wavesPerTier,
+      natural_path_length: game.world.naturalDistance,
     };
     try {
       this.options.sink({ name, properties: { ...context, ...properties } } as AnalyticsEvent);

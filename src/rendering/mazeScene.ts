@@ -410,7 +410,7 @@ export function mountMaze(
         const x = Math.round(shot.target.x * TILE + HALF);
         const y = Math.round(shot.target.y * TILE + HALF);
         const t = 1 - (expiresAt - now) / SHOT_TICKS[shot.kind];
-        drawShot(g, shot.kind, this.center(shot.cell), { x, y }, t, barrel, TOWERS.short.range * TILE);
+        drawShot(g, shot.kind, this.center(shot.cell), { x, y }, t, barrel, TOWERS[shot.kind].range * TILE);
       }
     }
 

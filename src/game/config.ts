@@ -41,11 +41,14 @@ export function calculateTowerRefund(cost: number, rate: number): number {
 
 export const TOWER_REFUND = calculateTowerRefund(ECONOMY.towerCost, ECONOMY.towerRefundRate);
 
+// Damage, health and armor share one scale: a basic shot deals tens, a basic monster has hundreds.
+// Keep all three on it, so a value can be tuned by a few percent and stay an integer.
 export const TOWERS = {
-  short: { damage: 3, range: 1.5, shotsPerSecond: 1 },
-  freeze: { damage: 2, range: 3, targets: 1, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
-  dual: { damage: 3, range: 4, targets: 2, shotsPerSecond: 1 },
-  long: { damage: 6, range: 6, targets: 1, shotsPerSecond: 1 },
+  short: { damage: 30, range: 1.5, shotsPerSecond: 1 },
+  // No target limit: like the explosion, it hits every enemy in range.
+  freeze: { damage: 20, range: 3, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
+  dual: { damage: 30, range: 4, targets: 2, shotsPerSecond: 1 },
+  long: { damage: 60, range: 6, targets: 1, shotsPerSecond: 0.75 },
 } as const;
 
 export type TowerKind = keyof typeof TOWERS;
@@ -67,7 +70,7 @@ export type ShopItem = keyof typeof SHOP;
 
 // Each tower has two independent upgrade tracks with no cap. The n-th level (from 0) costs
 // ceil(baseCost × costGrowth^n). Damage stays an integer for now.
-export const UPGRADES = { baseCost: 8, costGrowth: 1.5, damagePerLevel: 1, speedPerLevel: 0.2 } as const;
+export const UPGRADES = { baseCost: 8, costGrowth: 1.5, damagePerLevel: 10, speedPerLevel: 0.2 } as const;
 
 export type UpgradeTrack = 'damage' | 'speed';
 export type TowerLevels = Readonly<Record<UpgradeTrack, number>>;
@@ -80,7 +83,7 @@ export interface TowerStats {
   readonly damage: number;
   readonly range: number;
   readonly shotsPerSecond: number;
-  /** Absent for the explosion, which hits every enemy in range. */
+  /** Absent for the explosion and the freeze, which hit every enemy in range. */
   readonly targets?: number;
 }
 
@@ -128,15 +131,15 @@ export interface MonsterSpecies {
 // Keys are inferred from the table, values share one type: a field set on one species
 // only stays readable on all of them (as undefined), so adding one breaks no caller.
 const speciesTable = {
-  heavy: { archetype: 'walker', hp: 65, cellsPerSecond: 1.2 },
-  standard: { archetype: 'walker', hp: 25, cellsPerSecond: 2.2 },
-  fast: { archetype: 'walker', hp: 16, cellsPerSecond: 3.7 },
+  heavy: { archetype: 'walker', hp: 650, cellsPerSecond: 1.2 },
+  standard: { archetype: 'walker', hp: 250, cellsPerSecond: 2.2 },
+  fast: { archetype: 'walker', hp: 160, cellsPerSecond: 3.7 },
   // Tank: a little less health than the heavy, a little faster, and armored.
-  tank: { archetype: 'walker', hp: 45, cellsPerSecond: 1.5, armor: 2 },
-  brute: { archetype: 'walker', hp: 120, cellsPerSecond: 2.2, lives: 3 },
-  boss: { archetype: 'walker', hp: 600, cellsPerSecond: 1.3, lives: 10 },
-  charger: { archetype: 'charger', hp: 30, cellsPerSecond: 1.5 },
-  blinker: { archetype: 'blinker', hp: 30, cellsPerSecond: 1.8 },
+  tank: { archetype: 'walker', hp: 450, cellsPerSecond: 1.5, armor: 20 },
+  brute: { archetype: 'walker', hp: 1200, cellsPerSecond: 2.2, lives: 3 },
+  boss: { archetype: 'walker', hp: 6000, cellsPerSecond: 1.3, lives: 10 },
+  charger: { archetype: 'charger', hp: 300, cellsPerSecond: 1.5 },
+  blinker: { archetype: 'blinker', hp: 300, cellsPerSecond: 1.8 },
 } satisfies Record<string, MonsterSpecies>;
 
 export type SpeciesId = keyof typeof speciesTable;
@@ -164,7 +167,7 @@ export interface MonsterModifier {
 const modifierTable = {
   // Elite: health × power, and 2 more lives whatever the power.
   elite: { power: 3, effect: power => ({ hpFactor: power, lives: 2 }) },
-  armored: { power: 1, effect: power => ({ armor: power }) },
+  armored: { power: 10, effect: power => ({ armor: power }) },
   swift: { power: 1.3, effect: power => ({ speedFactor: power }) },
 } satisfies Record<string, MonsterModifier>;
 
@@ -224,8 +227,8 @@ export function waveRoster(wave: Wave): RosterEntry[] {
 // Test waves: when not empty, they replace the game's waves under `npm run dev` only.
 // The production build and the tests always ignore them.
 const DEV_WAVES: readonly Wave[] = [
-  { groups: [{ species: 'charger', count: 8, startTick: 0, intervalTicks: 36 }] },
-  { groups: [{ species: 'blinker', count: 8, startTick: 0, intervalTicks: 36 }] },
+  // { groups: [{ species: 'charger', count: 8, startTick: 0, intervalTicks: 36 }] },
+  // { groups: [{ species: 'blinker', count: 8, startTick: 0, intervalTicks: 36 }] },
 ];
 
 // The real waves, played in production.
@@ -235,7 +238,7 @@ const GAME_WAVES: readonly Wave[] = [
   // The new monster opens waves 3 and 4, alone until the next spawn.
   { groups: [{ species: ['charger', 'heavy', 'heavy'], count: 10, startTick: 0, intervalTicks: 45 }] },
   { groups: [{ species: ['blinker', 'tank', 'tank', 'tank'], count: 8, startTick: 0, intervalTicks: 45 }] },
-  { groups: [{ species: 'standard',modifiers:['elite',"armored"], count: 10, startTick: 0, intervalTicks: 15 }] },
+  { groups: [{ species: 'standard',modifiers:['elite',"armored"], count: 8, startTick: 0, intervalTicks: 30 }] },
   { groups: [
     { species: 'standard', count: 8, startTick: 36, intervalTicks: 36 },
     { species: ['fast', 'charger'], count: 8, startTick: 24, intervalTicks: 36 },

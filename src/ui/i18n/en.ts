@@ -24,7 +24,7 @@ export const en: Texts = {
     close: 'Close',
     enabled: 'Analytics enabled',
     disabled: 'Analytics disabled',
-    data: 'Detour TD uses PostHog in Europe to measure visits and tune difficulty. Data includes the page you visit, browser, map seed, towers, damage and wave results.',
+    data: 'Detour TD uses PostHog in Europe to measure visits and tune difficulty. Data includes the page you visit, browser, map seed, towers and their upgrades, damage, game speed, wave results and when you leave a run.',
     storage: 'Cookies and local storage help recognise this browser across visits. Gameplay analytics start with your next run. We do not record session videos.',
     control: 'This browser remembers your choice. You can change it under the board via Privacy. Declining stops collection without interrupting play.',
     policy: 'PostHog privacy policy',

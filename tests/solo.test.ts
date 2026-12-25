@@ -293,7 +293,22 @@ describe('useful damage and tower roles', () => {
     expect(shots).toHaveLength(2);
     expect(shots[0].target).not.toEqual(shots[1].target);
     const hp = SPECIES[PLAIN].hp;
-    expect(world.enemyViews().map(e => e.hp)).toEqual([hp - 3, hp - 3, hp]);
+    expect(world.enemyViews().map(e => e.hp)).toEqual([hp - TOWERS.dual.damage, hp - TOWERS.dual.damage, hp]);
+  });
+
+  it('freeze hits and slows every enemy in range in one shot, and a kill clears the slow', () => {
+    const world = combat('freeze');
+    const { damage, range } = TOWERS.freeze;
+    const hp = SPECIES[PLAIN].hp;
+    // Tower on cell 81, just below x = 1: the last enemy stands out of range.
+    state(world).enemies = [enemy(100, 1), enemy(101, 2), enemy(102, 3, damage), enemy(103, 3 + Math.ceil(range))];
+    const shots = world.step();
+    expect(shots).toHaveLength(1);
+    const [first, second, killed, far] = world.enemyViews();
+    for (const hit of [first, second]) expect(hit).toMatchObject({ hp: hp - damage, slowed: true });
+    expect(killed).toMatchObject({ hp: killed.maxHp, slowed: false });
+    expect(killed.maxHp).toBeGreaterThan(hp);
+    expect(far).toMatchObject({ hp, slowed: false });
   });
 
   it('refreshes a nonstacking slow, expires exactly, and does not alter spawns', () => {

@@ -36,7 +36,7 @@ export const fr = {
     close: 'Fermer',
     enabled: 'Statistiques activées',
     disabled: 'Statistiques désactivées',
-    data: 'Detour TD utilise PostHog en Europe pour analyser les visites et ajuster la difficulté. Les données incluent la page visitée, le navigateur, la seed, les tours, les dégâts et les résultats des vagues.',
+    data: 'Detour TD utilise PostHog en Europe pour analyser les visites et ajuster la difficulté. Les données incluent la page visitée, le navigateur, la seed, les tours et leurs améliorations, les dégâts, la vitesse de jeu, les résultats des vagues et le moment où vous quittez une partie.',
     storage: 'Des cookies et le stockage local permettent de reconnaître ce navigateur entre les visites. Les statistiques de jeu commencent à la prochaine partie. Aucun enregistrement vidéo de votre session.',
     control: 'Votre choix est conservé dans ce navigateur. Vous pouvez le modifier sous le plateau via « Confidentialité ». Refuser arrête la collecte sans interrompre la partie.',
     policy: 'Politique de confidentialité de PostHog',
