@@ -60,6 +60,7 @@ export type StructureView = { readonly type: 'wall' } | ({ readonly type: 'tower
 export interface Shot {
   readonly cell: number;
   readonly kind: TowerKind;
+  /** The enemy hit, or the centre of the area for a shot without a target limit. */
   readonly target: Point;
 }
 
@@ -115,8 +116,20 @@ export interface RunStats {
   readonly goldRefunded: number;
 }
 
+/** Where a run begins, and where a restart takes it back: just before `wave` (from 1) of `tier`. */
+export interface RunStart {
+  readonly tier: number;
+  readonly wave: number;
+  /** `GAME.startingLives` when absent: how many a real run would have left depends on how it was played. */
+  readonly lives?: number;
+}
+
 /** Absorbs rounding when a move ends on a cell centre. */
 const EPSILON = 1e-9;
+
+function within(a: Point, b: Point, radius: number): boolean {
+  return (a.x - b.x) ** 2 + (a.y - b.y) ** 2 <= radius ** 2;
+}
 
 /** What a monster arrived at: a plain cell, the checkpoint it was due at, or the exit. */
 type Reached = 'cell' | 'checkpoint' | 'exit';
@@ -165,8 +178,17 @@ export class MazeWorld {
   private goldSpent = 0;
   private goldRefunded = 0;
 
-  /** Plays `waves` in order, the game's own by default; tests pass waves of their own. */
-  constructor(map: MazeMap, private readonly waves: readonly Wave[] = WAVES) {
+  /**
+   * Plays `waves` in order, the game's own by default; tests pass waves of their own.
+   * `start` skips ahead to try a later wave, on an empty map with everything earned so far unspent.
+   */
+  constructor(map: MazeMap, private readonly waves: readonly Wave[] = WAVES, private readonly start?: RunStart) {
+    if (start) {
+      const { tier, wave, lives = GAME.startingLives } = start;
+      if (![tier, wave, lives].every(value => Number.isInteger(value) && value >= 1) || wave > waves.length) {
+        throw new RangeError('A run starts on an existing wave, with at least one life.');
+      }
+    }
     this.originalMap = map;
     this.currentMap = map;
     this.waypoints = itinerary(map);
@@ -174,6 +196,7 @@ export class MazeWorld {
     if (!nav) throw new Error('The map must have a complete route.');
     this.nav = nav;
     this.naturalDistance = nav.distance;
+    this.applyStart();
   }
 
   get combatOutcomes(): readonly CombatOutcome[] { return this.outcomes; }
@@ -186,6 +209,8 @@ export class MazeWorld {
   get runRevision(): number { return this.restarts; }
   /** Simulation ticks played since the run began; they only advance during a wave. */
   get ticks(): number { return this.tick; }
+  /** Whether the run skipped ahead or chose its lives, unlike a player's. */
+  get customStart(): boolean { return this.start !== undefined; }
   /** Waves in a palier. */
   get wavesPerTier(): number { return this.waves.length; }
 
@@ -386,20 +411,14 @@ export class MazeWorld {
     this.placed = new Set();
     this.towers.clear();
     this.nav = buildNavigation(this.map, this.placed)!;
-    this.gold = ECONOMY.startingGold;
-    this.lives = GAME.startingLives;
     this.phase = 'preparation';
-    this.completed = 0;
     this.damage = 0;
     this.schedule = [];
     this.nextSpawnAt = 0;
     this.waveStartedAt = 0;
     this.enemies = [];
     this.tick = 0;
-    this.tier = 1;
-    this.wave = 0;
     this.towerSlots = 0;
-    this.stock = restock();
     this.pending = 0;
     this.nextId = 0;
     this.finished = 0;
@@ -409,6 +428,20 @@ export class MazeWorld {
     this.tally = EMPTY_TALLY;
     this.goldSpent = 0;
     this.goldRefunded = 0;
+    this.applyStart();
+  }
+
+  /** Progress, purse and shop at the start of the run, as if every wave before it had been cleared. */
+  private applyStart(): void {
+    const { tier, wave, lives } = this.start ?? { tier: 1, wave: 1 };
+    this.tier = tier;
+    this.wave = wave - 1;
+    this.completed = (tier - 1) * this.waves.length + this.wave;
+    this.gold = ECONOMY.startingGold + this.completed * ECONOMY.waveReward;
+    this.lives = lives ?? GAME.startingLives;
+    // Skipped paliers leave their stock on sale: a real run could have bought it along the way.
+    this.stock = restock();
+    for (const item of Object.keys(SHOP) as ShopItem[]) this.stock[item] *= tier;
   }
 
   private spend(cost: number): void {
@@ -433,16 +466,22 @@ export class MazeWorld {
     const wounded = new Set<Monster>();
     for (const [cell, tower] of this.towers) {
       if (this.tick < tower.readyAt) continue;
-      // The explosion and the freeze have no target limit: they hit every enemy in range, centred on the tower.
-      const { damage, range, shotsPerSecond, targets: limit } = towerStats(TOWERS[tower.kind], tower.levels);
-      const center = cellPoint(this.map, cell);
+      const { damage, range, shotsPerSecond, targets: limit, splash } = towerStats(TOWERS[tower.kind], tower.levels);
+      const origin = cellPoint(this.map, cell);
+      // The explosion and the freeze have no target limit: they hit every enemy in their area. The
+      // explosion is centred on the tower, the snowball on the first enemy in range, in spawn order.
+      const aimed = splash === undefined ? undefined
+        : targets.find(({ enemy, position }) => !downed.has(enemy) && within(position, origin, range));
+      if (splash !== undefined && !aimed) continue;
+      const center = aimed?.position ?? origin;
+      const radius = splash ?? range;
       const hit: Hit = tower.kind === 'freeze'
         ? { damage, slowedUntil: this.tick + Math.ceil(TOWERS.freeze.slowSeconds * SIMULATION.tickRate) }
         : { damage };
       let hits = 0;
       // Enemies stay in spawn order. Later towers skip monsters killed earlier in the tick.
       for (const { enemy, position } of targets) {
-        if (downed.has(enemy) || (position.x - center.x) ** 2 + (position.y - center.y) ** 2 > range ** 2) continue;
+        if (downed.has(enemy) || !within(position, center, radius)) continue;
         const { dealt, killed } = enemy.takeDamage(hit);
         this.damage += dealt;
         tower.damageTotal += dealt;

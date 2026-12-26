@@ -73,6 +73,8 @@ export class GameTelemetry {
     const stats = world.stats();
     let game = this.game?.world === world ? this.game : null;
     if (!game) {
+      // A run started elsewhere for testing says nothing about real games.
+      if (world.customStart) return;
       // Consent granted mid-run only covers the next fresh start.
       if (stats.tier !== 1 || stats.wave !== 1) return;
       game = {

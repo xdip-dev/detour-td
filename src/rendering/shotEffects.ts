@@ -3,7 +3,9 @@ import type { TowerKind } from '../game/config';
 import type { Point } from '../game/grid';
 
 type Graphics = Phaser.GameObjects.Graphics;
-export const SHOT_TICKS: Record<TowerKind, number> = { long: 9, dual: 8, freeze: 12, short: 12 };
+export const SHOT_TICKS: Record<TowerKind, number> = { long: 9, dual: 8, freeze: 14, short: 12 };
+/** Share of the freeze animation spent throwing the snowball; it bursts for the rest. */
+const SNOWBALL_FLIGHT = 2 / SHOT_TICKS.freeze;
 
 function pixel(g: Graphics, x: number, y: number, size: number, color: number, alpha: number) {
   g.fillStyle(color, alpha).fillRect(Math.round(x - size / 2), Math.round(y - size / 2), size, size);
@@ -49,27 +51,63 @@ function blast(g: Graphics, center: Point, range: number, t: number) {
   spark(g, x, y - 5, 11 * fade, 0xffdb53, fade ** 2);
 }
 
-/** A ring of ice crystals spreads to the edge of the slowed zone, thin enough to keep the route readable. */
-function nova(g: Graphics, center: Point, range: number, t: number) {
-  const fade = 1 - t;
-  const radius = range * (1 - 0.8 * fade ** 3);
-  const count = 32;
-  for (let i = 0; i < count; i++) {
-    const a = i * Math.PI * 2 / count;
-    const x = center.x + Math.cos(a) * radius, y = center.y + Math.sin(a) * radius;
-    if (i % 4 === 0) spark(g, Math.round(x), Math.round(y), 5, 0x8ddfff, fade);
-    else pixel(g, x, y, i % 2 === 0 ? 4 : 3, i % 2 === 0 ? 0x408df3 : 0xc3f7ff, fade * 0.8);
+/** Rows of a round 9 px snowball, lit from the top left. */
+const SNOWBALL = ['..ooooo..', '.owwwwpo.', 'owwwwwppo', 'owwwwwppo', 'owwwwppbo', 'owwwpppbo', 'oppppbbbo', '.opbbbbo.', '..ooooo..'];
+const SNOW_COLORS: Record<string, number> = { o: 0x1a407f, w: 0xffffff, p: 0xb1f6ff, b: 0x55caff };
+
+/** The ball flies in a low arc, shedding snow behind it. */
+function snowball(g: Graphics, from: Point, to: Point, t: number) {
+  const at = (u: number): Point => ({
+    x: from.x + (to.x - from.x) * u,
+    y: from.y + (to.y - from.y) * u - 10 * Math.sin(Math.PI * u),
+  });
+  for (let i = 4; i >= 1; i--) {
+    const u = t - i * 0.1;
+    if (u < 0) continue;
+    const { x, y } = at(u);
+    pixel(g, x, y + (i % 2 === 0 ? 2 : -1), 5 - i, i % 2 === 0 ? 0x8ddfff : 0xffffff, 1 - i * 0.18);
   }
-  spark(g, center.x, center.y - 7, 8 * fade, 0xa2edff, fade);
+  const { x, y } = at(t);
+  const left = Math.round(x) - 4, top = Math.round(y) - 4;
+  SNOWBALL.forEach((row, dy) => {
+    for (let dx = 0; dx < row.length; dx++) {
+      if (row[dx] !== '.') g.fillStyle(SNOW_COLORS[row[dx]], 1).fillRect(left + dx, top + dy, 1, 1);
+    }
+  });
 }
 
-/** Damage is instant. Light the hit point immediately, then animate the residual energy. */
-export function drawShot(g: Graphics, kind: TowerKind, origin: Point, target: Point, t: number, barrel: number, range: number) {
+/** Snow bursts out to the edge of the slowed area, thin enough to keep the route readable. */
+function snowburst(g: Graphics, center: Point, radius: number, t: number) {
+  const fade = 1 - t;
+  const reach = radius * (1 - 0.8 * fade ** 3);
+  g.fillStyle(0xb1f6ff, 0.22 * fade).fillCircle(center.x, center.y, reach);
+  const rim = 28;
+  for (let i = 0; i < rim; i++) {
+    const a = i * Math.PI * 2 / rim;
+    const x = center.x + Math.cos(a) * reach, y = center.y + Math.sin(a) * reach;
+    pixel(g, x, y, i % 2 === 0 ? 4 : 3, i % 2 === 0 ? 0xffffff : 0x55caff, fade);
+  }
+  // Clumps thrown at uneven distances, falling back as they fade.
+  for (let i = 0; i < 14; i++) {
+    const a = i * Math.PI / 7 + 0.2;
+    const r = reach * (0.35 + (i % 3) * 0.2);
+    const x = center.x + Math.cos(a) * r, y = center.y + Math.sin(a) * r - 5 * Math.sin(Math.PI * t);
+    pixel(g, x, y + 1, 5, 0x55caff, fade * 0.8);
+    pixel(g, x, y, 4, 0xffffff, fade);
+  }
+  spark(g, center.x, center.y, 9 * fade, 0xb1f6ff, fade);
+}
+
+/**
+ * Damage is instant. Light the hit point immediately, then animate the residual energy; only the
+ * snowball takes a brief flight first. `radius` is the size of the area to draw, in pixels.
+ */
+export function drawShot(g: Graphics, kind: TowerKind, origin: Point, target: Point, t: number, barrel: number, radius: number) {
   const fade = 1 - t;
   const { x, y } = target;
   switch (kind) {
     case 'short':
-      blast(g, origin, range, t);
+      blast(g, origin, radius, t);
       break;
     case 'long': {
       const eye = { x: origin.x, y: origin.y - 4 };
@@ -99,7 +137,8 @@ export function drawShot(g: Graphics, kind: TowerKind, origin: Point, target: Po
       break;
     }
     case 'freeze': {
-      nova(g, origin, range, t);
+      if (t < SNOWBALL_FLIGHT) snowball(g, { x: origin.x, y: origin.y - 8 }, target, t / SNOWBALL_FLIGHT);
+      else snowburst(g, target, radius, (t - SNOWBALL_FLIGHT) / (1 - SNOWBALL_FLIGHT));
       break;
     }
   }

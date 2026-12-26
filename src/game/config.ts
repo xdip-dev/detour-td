@@ -45,8 +45,8 @@ export const TOWER_REFUND = calculateTowerRefund(ECONOMY.towerCost, ECONOMY.towe
 // Keep all three on it, so a value can be tuned by a few percent and stay an integer.
 export const TOWERS = {
   short: { damage: 30, range: 1.5, shotsPerSecond: 1 },
-  // No target limit: like the explosion, it hits every enemy in range.
-  freeze: { damage: 20, range: 3, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
+  // Throws a snowball at one enemy in range; it bursts there and hits everything within `splash`.
+  freeze: { damage: 20, range: 3, splash: 2, shotsPerSecond: 1, slowFraction: 0.35, slowSeconds: 2 },
   dual: { damage: 30, range: 4, targets: 2, shotsPerSecond: 1 },
   long: { damage: 60, range: 6, targets: 1, shotsPerSecond: 0.75 },
 } as const;
@@ -83,8 +83,10 @@ export interface TowerStats {
   readonly damage: number;
   readonly range: number;
   readonly shotsPerSecond: number;
-  /** Absent for the explosion and the freeze, which hit every enemy in range. */
+  /** Absent for the explosion and the freeze, which hit every enemy in their area. */
   readonly targets?: number;
+  /** Radius of the burst around the enemy aimed at; without it, the shot reaches as far as `range`. */
+  readonly splash?: number;
 }
 
 /** Effective stats of a tower after its upgrades, from its kind's base stats in TOWERS. */
@@ -94,6 +96,7 @@ export function towerStats(base: TowerStats, levels: TowerLevels): TowerStats {
     range: base.range,
     shotsPerSecond: base.shotsPerSecond * (1 + levels.speed * UPGRADES.speedPerLevel),
     ...(base.targets === undefined ? {} : { targets: base.targets }),
+    ...(base.splash === undefined ? {} : { splash: base.splash }),
   };
 }
 

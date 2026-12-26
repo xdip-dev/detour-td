@@ -16,6 +16,7 @@ import { Logo } from './Logo';
 import { MazeBoard } from './MazeBoard';
 import { announcedMonsters, MonsterIcon, WaveAnnouncement, WaveDescription } from './monsters';
 import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from '../rendering/structureSprites';
+import { devStart } from './devStart';
 import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
 
 function TerrainIcon({ type }: { type: 'wall' | 'ruin' }) {
@@ -63,6 +64,12 @@ function initialSession() {
   return { seed: params.get('seed')?.trim().slice(0, SEED_LIMIT) || DEFAULT_SEED, serial: 0 };
 }
 
+/** Test shortcut under `npm run dev` only; it stays in the URL, so another seed keeps the same start. */
+function urlStart() {
+  if (import.meta.env.MODE !== 'development') return undefined;
+  return devStart(new URL(window.location.href).searchParams, WAVES.length);
+}
+
 export function App() {
   const [session, setSession] = useState(initialSession);
 
@@ -76,7 +83,7 @@ export function App() {
 
 function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: string) => void }) {
   const t = useTexts();
-  const [world] = useState(() => new MazeWorld(generateMap(seed)));
+  const [world] = useState(() => new MazeWorld(generateMap(seed), WAVES, urlStart()));
   const [draft, setDraft] = useState(seed);
   const [toolTab, setToolTab] = useState<ToolTab>('construction');
   const [constructionTool, setConstructionTool] = useState<ConstructionTool>('select');
@@ -447,7 +454,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
                         {t.towerSummary(tower.range, tower.damage, 'targets' in tower ? tower.targets : undefined, tower.shotsPerSecond)}
                       </small>
                       {kind === 'freeze' && <small>{t.freezeEffect(TOWERS.freeze.slowFraction, TOWERS.freeze.slowSeconds)}</small>}
-                      {!('targets' in tower) && <small>{t.blastEffect}</small>}
+                      {'splash' in tower ? <small>{t.splashEffect(tower.splash)}</small> : !('targets' in tower) && <small>{t.blastEffect}</small>}
                     </span>
                   </button>
                 );
@@ -711,6 +718,7 @@ function Inspector({ world, structure, cell, locked, moving, wave, waveInProgres
           <div><dt>{t.upgrades.damage}</dt><dd>{stats.damage}</dd></div>
           <div><dt>{t.upgrades.speed}</dt><dd>{t.rate(stats.shotsPerSecond)} <small>{t.shotsPerSecond}</small></dd></div>
           <div><dt>{t.range}</dt><dd>{t.number(stats.range)} <small>{t.cells}</small></dd></div>
+          {stats.splash !== undefined && <div><dt>{t.splashRadius}</dt><dd>{t.number(stats.splash)} <small>{t.cells}</small></dd></div>}
           <div><dt>{t.targets}</dt><dd>{stats.targets ?? t.allTargets}</dd></div>
           <div><dt>{t.damagePerSecond}</dt><dd>{t.rate(stats.damage * stats.shotsPerSecond)} <small>{t.perTarget}</small></dd></div>
         </dl>

@@ -3,7 +3,7 @@ import { drawJump, drawReadyHalo, drawSpeedLines } from './abilityEffects';
 import { drawShot, SHOT_TICKS } from './shotEffects';
 import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from './structureSprites';
 import { SIMULATION, SPECIES, TOWERS } from '../game/config';
-import type { ArchetypeId, SpeciesId, TowerKind } from '../game/config';
+import type { ArchetypeId, SpeciesId, TowerKind, TowerStats } from '../game/config';
 import { cellPoint, itinerary } from '../game/grid';
 import type { Point } from '../game/grid';
 import type { CombatOutcome, EditTool, MazeWorld, RunStats, Shot } from '../game/world';
@@ -410,7 +410,10 @@ export function mountMaze(
         const x = Math.round(shot.target.x * TILE + HALF);
         const y = Math.round(shot.target.y * TILE + HALF);
         const t = 1 - (expiresAt - now) / SHOT_TICKS[shot.kind];
-        drawShot(g, shot.kind, this.center(shot.cell), { x, y }, t, barrel, TOWERS[shot.kind].range * TILE);
+        const { range, splash }: TowerStats = TOWERS[shot.kind];
+        // Hits are tested on monster centres: drawn half a tile short, a burst hits every body it touches.
+        const radius = splash === undefined ? range * TILE : splash * TILE - HALF;
+        drawShot(g, shot.kind, this.center(shot.cell), { x, y }, t, barrel, radius);
       }
     }
 

@@ -13,6 +13,10 @@ npm run dev
 
 Prérequis : Node.js 22.12+, 24 ou 26+. Ouvrez l’adresse affichée par Vite, généralement [localhost:5173](http://localhost:5173).
 
+### Démarrer sur une vague précise
+
+En mode dev uniquement, l’URL peut placer la partie juste avant une vague, carte vide et avec tout l’or gagné jusque-là : [`?seed=S54&tier=2&wave=3`](http://localhost:5173/?seed=S54&tier=2&wave=3). Ajoutez `&lives=60` pour choisir les vies. Ces parties ne sont pas envoyées à la télémétrie.
+
 ## Vérification
 
 ```sh

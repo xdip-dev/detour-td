@@ -46,6 +46,11 @@ function state(world: MazeWorld) { return world as unknown as Internals; }
 function enemy(id: number, x: number, hp: number = SPECIES[PLAIN].hp, species: SpeciesId = PLAIN) {
   return Object.assign(createMonster(id, { species }, x, { x, y: 0 }), { hp });
 }
+/** Fields that put a monster of the corridor at any x, on its way to the next cell. */
+function placeAt(x: number) {
+  const cell = Math.floor(x);
+  return { cell, nextCell: cell + 1, progress: x - cell, previous: { x, y: 0 }, nextCheckpoint: 0 };
+}
 /** Lives an unmodified monster of this species returns on a kill and costs on an exit. */
 function livesOf(species: SpeciesId): number {
   return monsterStats({ species }).lives;
@@ -296,19 +301,44 @@ describe('useful damage and tower roles', () => {
     expect(world.enemyViews().map(e => e.hp)).toEqual([hp - TOWERS.dual.damage, hp - TOWERS.dual.damage, hp]);
   });
 
-  it('freeze hits and slows every enemy in range in one shot, and a kill clears the slow', () => {
+  it('freeze hits and slows every enemy around its target in one shot, and a kill clears the slow', () => {
     const world = combat('freeze');
-    const { damage, range } = TOWERS.freeze;
+    const { damage, splash } = TOWERS.freeze;
     const hp = SPECIES[PLAIN].hp;
-    // Tower on cell 81, just below x = 1: the last enemy stands out of range.
-    state(world).enemies = [enemy(100, 1), enemy(101, 2), enemy(102, 3, damage), enemy(103, 3 + Math.ceil(range))];
+    // Tower on cell 81, just below x = 1. The last enemy is in range, but outside the burst.
+    const near = splash / 2, outside = splash + 0.1;
+    state(world).enemies = [enemy(100, 1), enemy(101, 1), enemy(102, 1, damage), enemy(103, 1)];
+    [0, near, near, outside].forEach((progress, i) => Object.assign(state(world).enemies[i], placeAt(1 + progress)));
     const shots = world.step();
     expect(shots).toHaveLength(1);
+    expect(shots[0].target.x).toBeCloseTo(world.enemyViews()[0].x);
     const [first, second, killed, far] = world.enemyViews();
     for (const hit of [first, second]) expect(hit).toMatchObject({ hp: hp - damage, slowed: true });
     expect(killed).toMatchObject({ hp: killed.maxHp, slowed: false });
     expect(killed.maxHp).toBeGreaterThan(hp);
     expect(far).toMatchObject({ hp, slowed: false });
+  });
+
+  it('throws the snowball only at an enemy in range, and its burst reaches past that range', () => {
+    const { range, splash, damage } = TOWERS.freeze;
+    const hp = SPECIES[PLAIN].hp;
+    // The tower stands one row below the enemies.
+    const edge = 1 + Math.sqrt(range ** 2 - 1);
+    const world = combat('freeze');
+    // First in spawn order, but out of range: it is not aimed at, only caught in the burst.
+    state(world).enemies = [
+      Object.assign(enemy(100, 1), placeAt(edge + splash / 2)),
+      Object.assign(enemy(101, 1), placeAt(edge - splash / 4)),
+    ];
+    const [shot] = world.step();
+    expect(shot.target.x).toBeCloseTo(world.enemyViews()[1].x);
+    for (const view of world.enemyViews()) expect(view).toMatchObject({ hp: hp - damage, slowed: true });
+
+    const idle = combat('freeze');
+    state(idle).enemies = [Object.assign(enemy(100, 1), placeAt(edge + splash / 2))];
+    expect(idle.step()).toEqual([]);
+    expect(idle.enemyViews()[0]).toMatchObject({ hp, slowed: false });
+    expect(state(idle).towers.get(81)!.readyAt).toBe(0);
   });
 
   it('refreshes a nonstacking slow, expires exactly, and does not alter spawns', () => {
