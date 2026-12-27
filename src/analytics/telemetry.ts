@@ -112,11 +112,12 @@ export class GameTelemetry {
     const towers = world.towerViews();
     const damage = Object.fromEntries(TOWER_KINDS.map(kind => [
       `damage_${kind}`,
-      towers.filter(tower => tower.kind === kind).reduce((sum, tower) => sum + tower.damageWave, 0),
+      Math.round(towers.filter(tower => tower.kind === kind).reduce((sum, tower) => sum + tower.damageWave, 0)),
     ])) as Record<`damage_${TowerKind}`, number>;
     this.emit('wave_completed', {
       ...this.defense(world),
       ...damage,
+      damage_route: Math.round(stats.routeDamageWave),
       result: defeat ? 'defeat' : 'cleared',
       kills: stats.waveTally.kills,
       exits: stats.waveTally.exits,
@@ -208,6 +209,9 @@ export class GameTelemetry {
       path_length: world.navigation.distance,
       wall_count: world.structureCounts.walls,
       tower_limit: stats.towerLimit,
+      wall_limit: stats.wallLimit,
+      // Four decimals: enough for any route, without the noise of binary fractions.
+      route_wear: stats.routeWear ? Math.round(world.routeWearShare * 10_000) / 10_000 : 0,
       rocks_broken: world.rocksBroken,
       ...counts,
       ...levels,
@@ -220,7 +224,7 @@ export class GameTelemetry {
     const now = this.options.now();
     return {
       completed_waves: stats.completed,
-      total_damage: stats.damage,
+      total_damage: Math.round(stats.damage),
       lives: stats.lives,
       gold: stats.gold,
       duration_ms: Math.max(0, Math.round(now - game.startedAt - (this.pausedNow(now) - game.pausedBefore))),

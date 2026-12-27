@@ -127,6 +127,8 @@ form label { color: var(--muted); font-size: .77rem; font-weight: 700; }
 .shop-copy strong { font-size: .78rem; }
 .shop-copy small { color: var(--muted); font: 600 .68rem/1.25 var(--mono); }
 .shop-copy small.sold-out { color: var(--danger); }
+.shop-copy small.route-wear-state { color: var(--text); }
+.route-row { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; }
 .tool-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 6px; padding: 4px; border: 1px solid var(--border); background: var(--sunken); }
 .tool-picker button { min-height: 35px; color: var(--muted); }
 .tool-picker button:hover { background: var(--hover); }

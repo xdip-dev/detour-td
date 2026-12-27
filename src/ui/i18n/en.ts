@@ -2,7 +2,7 @@ import { numberFormats, signed } from './format';
 import type { Texts } from './fr';
 
 const formats = numberFormats('en-US');
-const { number, rate, percent } = formats;
+const { number, rate, percent, finePercent } = formats;
 
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -24,7 +24,7 @@ export const en: Texts = {
     close: 'Close',
     enabled: 'Analytics enabled',
     disabled: 'Analytics disabled',
-    data: 'Detour TD uses PostHog in Europe to measure visits and tune difficulty. Data includes the page you visit, browser, map seed, towers and their upgrades, damage, game speed, wave results and when you leave a run.',
+    data: 'Detour TD uses PostHog in Europe to measure visits and tune difficulty. Data includes the page you visit, browser, map seed, towers and their upgrades, shop purchases, damage, game speed, wave results and when you leave a run.',
     storage: 'Cookies and local storage help recognise this browser across visits. Gameplay analytics start with your next run. We do not record session videos.',
     control: 'This browser remembers your choice. You can change it under the board via Privacy. Declining stops collection without interrupting play.',
     policy: 'PostHog privacy policy',
@@ -92,9 +92,9 @@ export const en: Texts = {
     stranded: 'This structure would trap a monster already on its way.',
     gold: 'You don’t have enough gold for this.',
     'no-tower': 'Only towers can be upgraded.',
-    'sold-out': 'Already bought on this tier: stock returns on the next tier.',
+    'sold-out': 'Already bought.',
   },
-  limitReached: (walls, towers) => `Limit reached: ${walls} walls and ${towers} towers at most. Move or remove a structure, or buy a tower slot in the Shop.`,
+  limitReached: (walls, towers) => `Limit reached: ${walls} walls and ${towers} towers at most. Move or remove a structure, or raise the limit in the Shop.`,
   seedMissing: 'Enter a seed or draw a random one.',
   linkCopied: 'Link to this map copied.',
   linkInAddressBar: 'The link is ready to copy from the address bar.',
@@ -111,7 +111,9 @@ export const en: Texts = {
   },
   routeChange: (change) => `Route: ${signed(change)} ${Math.abs(change) === 1 ? 'tile' : 'tiles'}.`,
   slotBought: (limit) => `Slot bought: ${limit} towers at most.`,
-  tierStarted: (tier, hpFactor) => `Tier ${tier}: same waves, monster HP ×${rate(hpFactor)}. Shop restocked. Get ready for wave 1.`,
+  packBought: (limit) => `Pack bought: ${limit} walls at most.`,
+  routeWearBought: (share) => `Route wear bought: −${percent(share)} HP on this route.`,
+  tierStarted: (tier, hpFactor, reward) => `Tier ${tier}: same waves, monster HP ×${rate(hpFactor)}, +${reward} gold per cleared wave. Shop restocked. Get ready for wave 1.`,
   waveLaunched: (wave, monsters) => `Wave ${wave} launched. ${plural(monsters, 'monster')} heading to the first checkpoint.`,
   runRestarted: 'New run at tier 1: terrain, gold, lives and shop reset. Get ready for wave 1.',
   waveSummary: (wave, kills, exits, net) => `Wave ${wave}: ${plural(kills, 'kill')}, ${plural(exits, 'leak')}, ${signed(net)} ${Math.abs(net) === 1 ? 'life' : 'lives'}.`,
@@ -169,7 +171,7 @@ export const en: Texts = {
   livesBalance: 'Lives balance',
   kills: 'Kills',
   usefulDamage: 'Effective damage',
-  nextTierNote: (tier, hpFactor) => `On tier ${tier}, the same waves return with HP ×${rate(hpFactor)}. Structures, upgrades, gold and lives carry over; the shop is restocked.`,
+  nextTierNote: (tier, hpFactor, reward) => `On tier ${tier}, the same waves return with HP ×${rate(hpFactor)} and pay +${reward} gold per cleared wave. Structures, upgrades, gold and lives carry over; the shop is restocked.`,
   replaySameSeed: 'Replay the same seed',
 
   // Construction and shop
@@ -207,7 +209,15 @@ export const en: Texts = {
   soldOut: 'Sold out until the next tier',
   stock: (left, total) => `Stock ${left} / ${total} on this tier`,
   pickRuin: 'Select the ruin to demolish on the map.',
-  shopHelp: (stock) => `Shop open between waves. Each tier resets the slot stock to ${stock}; unused stock doesn’t carry over.`,
+  shopHelp: (slots, packs) => `Shop open between waves. Each tier: ${slots} tower slot and ${packs} wall pack; unused stock doesn’t carry over.`,
+  wallPack: (walls) => `${walls}-wall pack`,
+  wallLimit: 'Max walls',
+  routeWear: 'Route wear',
+  routeWearRule: (share) => `${finePercent(share)} of max HP per added tile`,
+  routeWearEstimate: (share) => `Estimate: −${percent(share)} HP on this route`,
+  routeWearInvite: 'Lengthen the route to wear monsters down',
+  routeWearActive: (share) => `Active: −${percent(share)} HP on this route`,
+  bought: 'Bought',
   routeLength: 'Route length',
   cells: 'tiles',
 

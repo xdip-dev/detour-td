@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import { telemetry } from '../analytics';
 import { cellPoint } from '../game/grid';
-import { DEFAULT_SEED, ECONOMY, GAME, LIMITS, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveSchedule } from '../game/config';
-import type { TowerKind, UpgradeTrack } from '../game/config';
+import { DEFAULT_SEED, ECONOMY, GAME, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveReward, waveSchedule } from '../game/config';
+import type { ShopItem, TowerKind, UpgradeTrack } from '../game/config';
 import { dailySeed, generateMap } from '../game/generation';
 import { MazeWorld } from '../game/world';
 import type { EditResult, RunStats, StructureView } from '../game/world';
@@ -47,8 +47,8 @@ function tierCompleted(stats: RunStats): number {
   return stats.completed - (stats.tier - 1) * WAVES.length;
 }
 
-function editFeedback(t: Texts, result: Exclude<EditResult, 'ok'>, towerLimit: number): string {
-  return result === 'limit' ? t.limitReached(LIMITS.walls, towerLimit) : t.editFeedback[result];
+function editFeedback(t: Texts, result: Exclude<EditResult, 'ok'>, { wallLimit, towerLimit }: { wallLimit: number; towerLimit: number }): string {
+  return result === 'limit' ? t.limitReached(wallLimit, towerLimit) : t.editFeedback[result];
 }
 
 type ConstructionTool = Exclude<BuildTool, 'break-rock' | 'move'>;
@@ -190,7 +190,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     const structure = world.structureAt(selected);
     const level = structure?.type === 'tower' ? structure.levels[track] : 0;
     setStatus({
-      text: (t) => result === 'ok' ? t.upgraded(track, level) : editFeedback(t, result, stats.towerLimit),
+      text: (t) => result === 'ok' ? t.upgraded(track, level) : editFeedback(t, result, stats),
       invalid: result !== 'ok',
     });
   }
@@ -253,17 +253,23 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     setStatus({
       text: (t) => result === 'ok'
         ? change === 0 ? t.edited[action] : `${t.edited[action]} ${t.routeChange(change)}`
-        : editFeedback(t, result, stats.towerLimit),
+        : editFeedback(t, result, stats),
       invalid: result !== 'ok',
     });
   }
 
-  function buyTowerSlot() {
-    const result = world.dispatch({ type: 'buy', item: 'towerSlot' });
-    if (result === 'ok') setStats(world.stats());
-    const { towerLimit } = world;
+  function buy(item: ShopItem) {
+    const result = world.dispatch({ type: 'buy', item });
+    const next = world.stats();
+    if (result === 'ok') setStats(next);
+    const share = world.routeWearShare;
+    const bought: Record<ShopItem, (t: Texts) => string> = {
+      towerSlot: (t) => t.slotBought(next.towerLimit),
+      wallPack: (t) => t.packBought(next.wallLimit),
+      routeWear: (t) => share > 0 ? t.routeWearBought(share) : t.routeWearInvite,
+    };
     setStatus({
-      text: (t) => result === 'ok' ? t.slotBought(towerLimit) : editFeedback(t, result, towerLimit),
+      text: (t) => result === 'ok' ? bought[item](t) : editFeedback(t, result, next),
       invalid: result !== 'ok',
     });
   }
@@ -277,7 +283,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     setMoving(false);
     setPaused(false);
     setStatus({
-      text: (t) => t.tierStarted(next.tier, tierHpFactor(next.tier)),
+      text: (t) => t.tierStarted(next.tier, tierHpFactor(next.tier), waveReward(next.tier)),
       invalid: false,
     });
   }
@@ -373,10 +379,10 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
               <div><dt>{t.livesLeft}</dt><dd>{stats.lives}</dd></div>
               <div><dt>{t.livesBalance}</dt><dd>{signed(stats.livesGained - stats.livesLost)} <small>(+{stats.livesGained} / −{stats.livesLost})</small></dd></div>
               <div><dt>{t.kills}</dt><dd>{stats.killed}</dd></div>
-              <div><dt>{t.usefulDamage}</dt><dd>{stats.damage}</dd></div>
+              <div><dt>{t.usefulDamage}</dt><dd>{Math.round(stats.damage)}</dd></div>
             </dl>
             {tierCleared && <p className="result-note">
-              {t.nextTierNote(stats.tier + 1, tierHpFactor(stats.tier + 1))}
+              {t.nextTierNote(stats.tier + 1, tierHpFactor(stats.tier + 1), waveReward(stats.tier + 1))}
             </p>}
             <div className="result-actions">
               {tierCleared && <button type="button" className="primary" onClick={continueTier}>{t.continueTier(stats.tier + 1)}</button>}
@@ -438,7 +444,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
               <button type="button" disabled={locked} aria-pressed={constructionTool === 'remove'} onClick={() => chooseConstructionTool('remove')}><Icon name="remove" size={16} /> {t.remove}</button>
             </div>
             <p className="structure-counts">
-              <span className={counts.walls >= LIMITS.walls ? 'full' : undefined}>{t.walls} <b>{counts.walls} / {LIMITS.walls}</b></span>
+              <span className={counts.walls >= stats.wallLimit ? 'full' : undefined}>{t.walls} <b>{counts.walls} / {stats.wallLimit}</b></span>
               <span className={counts.towers >= stats.towerLimit ? 'full' : undefined}>{t.towersCount} <b>{counts.towers} / {stats.towerLimit}</b></span>
             </p>
             <div className="tower-picker" role="group" aria-label={t.towerType}>
@@ -473,7 +479,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
                 </span>
                 <span className="build-cost">{t.gold(ECONOMY.rockRemovalCost)}</span>
               </button>
-              <button className="secondary shop-action" type="button" disabled={world.previewBuy('towerSlot') !== 'ok'} onClick={buyTowerSlot}>
+              <button className="secondary shop-action" type="button" disabled={world.previewBuy('towerSlot') !== 'ok'} onClick={() => buy('towerSlot')}>
                 <span className="shop-copy">
                   <strong>{t.towerSlot}</strong>
                   <small>{t.towerLimit} {stats.towerLimit}{stats.shopStock.towerSlot > 0 && ` → ${stats.towerLimit + 1}`}</small>
@@ -483,8 +489,28 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
                 </span>
                 <span className="build-cost">{t.gold(SHOP.towerSlot.cost)}</span>
               </button>
+              <button className="secondary shop-action" type="button" disabled={world.previewBuy('wallPack') !== 'ok'} onClick={() => buy('wallPack')}>
+                <span className="shop-copy">
+                  <strong>{t.wallPack(SHOP.wallPack.walls)}</strong>
+                  <small>{t.wallLimit} {stats.wallLimit}{stats.shopStock.wallPack > 0 && ` → ${stats.wallLimit + SHOP.wallPack.walls}`}</small>
+                  <small className={stats.shopStock.wallPack === 0 ? 'sold-out' : undefined}>
+                    {stats.shopStock.wallPack === 0 ? t.soldOut : t.stock(stats.shopStock.wallPack, SHOP.wallPack.stock)}
+                  </small>
+                </span>
+                <span className="build-cost">{t.gold(SHOP.wallPack.cost)}</span>
+              </button>
+              <button className="secondary shop-action" type="button" disabled={world.previewBuy('routeWear') !== 'ok'} onClick={() => buy('routeWear')}>
+                <span className="shop-copy">
+                  <strong>{t.routeWear}</strong>
+                  <small>{t.routeWearRule(SHOP.routeWear.hpSharePerAddedCell)}</small>
+                  <small className="route-wear-state">
+                    {world.routeWearShare === 0 ? t.routeWearInvite : stats.routeWear ? t.routeWearActive(world.routeWearShare) : t.routeWearEstimate(world.routeWearShare)}
+                  </small>
+                </span>
+                <span className="build-cost">{stats.routeWear ? t.bought : t.gold(SHOP.routeWear.cost)}</span>
+              </button>
             </div>
-            <p className="panel-hint">{rockToolSelected ? t.pickRuin : t.shopHelp(SHOP.towerSlot.stock)}</p>
+            <p className="panel-hint">{rockToolSelected ? t.pickRuin : t.shopHelp(SHOP.towerSlot.stock, SHOP.wallPack.stock)}</p>
           </div>
           <div className="route-stat"><Icon name="route" /><span>{t.routeLength}</span><strong>{distance} <small>{t.cells}</small></strong>
             {distance !== baseDistance && <span className="route-delta">{distance > baseDistance ? '+' : ''}{distance - baseDistance}</span>}
@@ -540,11 +566,21 @@ function StatsDialog({ world, wave, waveInProgress, onSelect }: { world: MazeWor
   }, [open]);
 
   const towers = world.towerViews().sort((a, b) => b.damageTotal - a.damageTotal || b.damageWave - a.damageWave);
-  const total = towers.reduce((sum, tower) => sum + tower.damageTotal, 0);
-  const waveTotal = towers.reduce((sum, tower) => sum + tower.damageWave, 0);
+  // The route has its own line once it wears monsters down, and counts in the shares.
+  const { routeWear, routeDamageWave, routeDamageTotal } = world.stats();
+  const total = towers.reduce((sum, tower) => sum + tower.damageTotal, routeDamageTotal);
+  const waveTotal = towers.reduce((sum, tower) => sum + tower.damageWave, routeDamageWave);
   const waveLabel = wave === 0 ? t.lastWave : waveInProgress ? t.waveNameRunning(wave) : t.waveName(wave);
   const amount = (value: number) => t.number(Math.round(value));
   const share = (value: number) => (total > 0 ? value / total : 0);
+  const shareCell = (value: number) => (
+    <td className="share-col">
+      <div className="share-cell">
+        <span className="share-bar" aria-hidden="true"><span style={{ width: `${share(value) * 100}%` }} /></span>
+        <span className="share-value">{t.percent(share(value))}</span>
+      </div>
+    </td>
+  );
 
   return (
     <>
@@ -561,7 +597,7 @@ function StatsDialog({ world, wave, waveInProgress, onSelect }: { world: MazeWor
               <Icon name="close" size={16} />
             </button>
           </header>
-          {towers.length === 0
+          {towers.length === 0 && !routeWear
             ? <p className="panel-hint">{t.noTower}</p>
             : <div className="stats-scroll">
               <table className="stats-table">
@@ -588,19 +624,21 @@ function StatsDialog({ world, wave, waveInProgress, onSelect }: { world: MazeWor
                         <td className="cell-pos">{x + 1}, {y + 1}</td>
                         <td className="num">{wave === 0 ? '—' : amount(tower.damageWave)}</td>
                         <td className="num">{amount(tower.damageTotal)}</td>
-                        <td className="share-col">
-                          <div className="share-cell">
-                            <span className="share-bar" aria-hidden="true"><span style={{ width: `${share(tower.damageTotal) * 100}%` }} /></span>
-                            <span className="share-value">{t.percent(share(tower.damageTotal))}</span>
-                          </div>
-                        </td>
+                        {shareCell(tower.damageTotal)}
                       </tr>
                     );
                   })}
+                  {routeWear && <tr>
+                    <th scope="row"><span className="route-row"><Icon name="route" size={16} />{t.routeWear}</span></th>
+                    <td className="cell-pos">—</td>
+                    <td className="num">{wave === 0 ? '—' : amount(routeDamageWave)}</td>
+                    <td className="num">{amount(routeDamageTotal)}</td>
+                    {shareCell(routeDamageTotal)}
+                  </tr>}
                 </tbody>
                 <tfoot>
                   <tr>
-                    <th scope="row" colSpan={2}>{t.allTowers}</th>
+                    <th scope="row" colSpan={2}>{routeWear ? t.total : t.allTowers}</th>
                     <td className="num">{wave === 0 ? '—' : amount(waveTotal)}</td>
                     <td className="num">{amount(total)}</td>
                     <td className="share-col" />
@@ -637,7 +675,7 @@ function WaveMenu({ stats, waveInProgress }: { stats: RunStats; waveInProgress: 
             <div><dt>{t.livesBalanceShort}</dt><dd>{signed(stats.waveTally.livesGained - stats.waveTally.livesLost)}</dd></div>
           </dl>}
           {stats.tier > 1 && <p className="wave-tier">{t.tierRule(stats.tier, tierHpFactor(stats.tier))}</p>}
-          <p className="wave-rewards">{t.waveReward(ECONOMY.waveReward)}</p>
+          <p className="wave-rewards">{t.waveReward(waveReward(stats.tier))}</p>
           <ol className="wave-list" aria-label={t.waveProgram}>
             {WAVES.map((_, index) => {
               const inProgress = waveInProgress && stats.wave === index + 1;
@@ -730,8 +768,8 @@ function Inspector({ world, structure, cell, locked, moving, wave, waveInProgres
                 <span className="upgrade-copy">
                   <strong>{t.upgrades[track]} <small>{t.level(levels[track])}</small></strong>
                   <small>{track === 'damage'
-                    ? `${stats.damage} → ${next.damage.damage} (+${UPGRADES.damagePerLevel})`
-                    : `${t.rate(stats.shotsPerSecond)} → ${t.rate(next.speed.shotsPerSecond)} ${t.shotsPerSecond} (+${t.percent(UPGRADES.speedPerLevel)})`}</small>
+                    ? `${stats.damage} → ${next.damage.damage} (+${t.percent(UPGRADES.damageGrowth - 1)})`
+                    : `${t.rate(stats.shotsPerSecond)} → ${t.rate(next.speed.shotsPerSecond)} ${t.shotsPerSecond} (+${t.percent(UPGRADES.speedGrowth - 1)})`}</small>
                 </span>
                 <span className="build-cost">{t.gold(cost)}</span>
               </button>

@@ -1,4 +1,4 @@
-import { ECONOMY, GAME, LIMITS, SHOP, waveSchedule, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
+import { ECONOMY, GAME, LIMITS, routeWearShare, SHOP, SHOP_ITEMS, waveReward, waveSchedule, SIMULATION, TOWERS, TOWER_REFUND, towerStats, upgradeCost, WAVES } from './config';
 import type { ModifierId, ShopItem, Spawn, SpeciesId, TowerKind, TowerLevels, UpgradeTrack, Wave } from './config';
 import { cellPoint, itinerary } from './grid';
 import type { MazeMap, Point } from './grid';
@@ -93,6 +93,7 @@ export interface RunStats {
   readonly lives: number;
   /** Waves completed over the whole run, every palier included. */
   readonly completed: number;
+  /** Useful damage of the run: every tower's and the route's. */
   readonly damage: number;
   readonly gold: number;
   /** Palier being played, from 1. */
@@ -101,6 +102,14 @@ export interface RunStats {
   readonly wave: number;
   /** Towers allowed on the map: the base limit plus the slots bought. */
   readonly towerLimit: number;
+  /** Walls allowed on the map: the base limit plus the packs bought. */
+  readonly wallLimit: number;
+  /** Whether the route wears monsters down, once bought. */
+  readonly routeWear: boolean;
+  /** Health the route wore off during the current wave, or the last one between waves. */
+  readonly routeDamageWave: number;
+  /** Health the route wore off since the run began, part of `damage`. */
+  readonly routeDamageTotal: number;
   /** What is left of each shop item for the current palier. */
   readonly shopStock: Readonly<Record<ShopItem, number>>;
   readonly active: number;
@@ -136,9 +145,10 @@ type Reached = 'cell' | 'checkpoint' | 'exit';
 
 const EMPTY_TALLY: WaveTally = { kills: 0, exits: 0, livesGained: 0, livesLost: 0 };
 
-/** A full shop, as every palier starts: unsold stock is not carried over. */
-function restock(): Record<ShopItem, number> {
-  return Object.fromEntries((Object.keys(SHOP) as ShopItem[]).map(item => [item, SHOP[item].stock])) as Record<ShopItem, number>;
+/** A shop holding `paliers` paliers' worth of every item; an item sold once per run has its single stock. */
+function fullShop(paliers = 1): Record<ShopItem, number> {
+  return Object.fromEntries((Object.keys(SHOP) as ShopItem[])
+    .map(item => [item, SHOP_ITEMS[item].stock * (SHOP_ITEMS[item].oncePerRun ? 1 : paliers)])) as Record<ShopItem, number>;
 }
 
 export class MazeWorld {
@@ -166,7 +176,11 @@ export class MazeWorld {
   private tier = 1;
   private wave = 0;
   private towerSlots = 0;
-  private stock = restock();
+  private wallPacks = 0;
+  private routeWear = false;
+  private routeDamageWave = 0;
+  private routeDamageTotal = 0;
+  private stock = fullShop();
   private pending = 0;
   private nextSpawnAt = 0;
   private nextId = 0;
@@ -243,6 +257,15 @@ export class MazeWorld {
     return LIMITS.towers + this.towerSlots;
   }
 
+  get wallLimit(): number {
+    return LIMITS.walls + this.wallPacks * SHOP.wallPack.walls;
+  }
+
+  /** Share of its maximum health the current maze would wear off a monster, bought or not. */
+  get routeWearShare(): number {
+    return routeWearShare(this.naturalDistance, this.nav.distance);
+  }
+
   previewBuy(item: ShopItem): EditResult {
     return this.proposeBuy(item).result;
   }
@@ -262,6 +285,10 @@ export class MazeWorld {
       tier: this.tier,
       wave: this.wave,
       towerLimit: this.towerLimit,
+      wallLimit: this.wallLimit,
+      routeWear: this.routeWear,
+      routeDamageWave: this.routeDamageWave,
+      routeDamageTotal: this.routeDamageTotal,
       shopStock: { ...this.stock },
       active: this.enemies.length,
       waiting: this.pending,
@@ -290,7 +317,9 @@ export class MazeWorld {
       // Everything built, bought and earned stays; only the waves and the shop start over.
       this.tier++;
       this.wave = 0;
-      this.stock = restock();
+      for (const item of Object.keys(SHOP) as ShopItem[]) {
+        if (!SHOP_ITEMS[item].oncePerRun) this.stock[item] = SHOP_ITEMS[item].stock;
+      }
       this.phase = 'preparation';
       this.edits++;
       return true;
@@ -302,6 +331,7 @@ export class MazeWorld {
       this.wave++;
       this.phase = 'wave';
       this.tally = EMPTY_TALLY;
+      this.routeDamageWave = 0;
       for (const tower of this.towers.values()) tower.damageWave = 0;
       this.pending = this.schedule.length;
       this.waveStartedAt = this.tick + 1;
@@ -314,7 +344,7 @@ export class MazeWorld {
       if (proposal.result === 'ok') {
         this.spend(proposal.cost);
         this.stock[command.item]--;
-        if (command.item === 'towerSlot') this.towerSlots++;
+        this.deliver(command.item);
         this.edits++;
       }
       return proposal.result;
@@ -376,7 +406,7 @@ export class MazeWorld {
     this.enemies = survivors;
     const shots = this.attack();
     if (this.pending === 0 && this.enemies.length === 0) {
-      this.gold += ECONOMY.waveReward;
+      this.gold += waveReward(this.tier);
       this.completed++;
       this.phase = this.wave === this.waves.length ? 'victory' : 'preparation';
     }
@@ -419,6 +449,10 @@ export class MazeWorld {
     this.enemies = [];
     this.tick = 0;
     this.towerSlots = 0;
+    this.wallPacks = 0;
+    this.routeWear = false;
+    this.routeDamageWave = 0;
+    this.routeDamageTotal = 0;
     this.pending = 0;
     this.nextId = 0;
     this.finished = 0;
@@ -437,11 +471,20 @@ export class MazeWorld {
     this.tier = tier;
     this.wave = wave - 1;
     this.completed = (tier - 1) * this.waves.length + this.wave;
-    this.gold = ECONOMY.startingGold + this.completed * ECONOMY.waveReward;
+    this.gold = ECONOMY.startingGold + this.wave * waveReward(tier);
+    for (let skipped = 1; skipped < tier; skipped++) this.gold += this.waves.length * waveReward(skipped);
     this.lives = lives ?? GAME.startingLives;
     // Skipped paliers leave their stock on sale: a real run could have bought it along the way.
-    this.stock = restock();
-    for (const item of Object.keys(SHOP) as ShopItem[]) this.stock[item] *= tier;
+    this.stock = fullShop(tier);
+  }
+
+  /** Applies a bought item for the rest of the run. */
+  private deliver(item: ShopItem): void {
+    switch (item) {
+      case 'towerSlot': this.towerSlots++; break;
+      case 'wallPack': this.wallPacks++; break;
+      case 'routeWear': this.routeWear = true; break;
+    }
   }
 
   private spend(cost: number): void {
@@ -589,7 +632,7 @@ export class MazeWorld {
         const blocked = this.freeCell(cell);
         if (blocked) return { result: blocked };
         const { walls, towers } = this.structureCounts;
-        if (tower ? towers >= this.towerLimit : walls >= LIMITS.walls) return { result: 'limit' };
+        if (tower ? towers >= this.towerLimit : walls >= this.wallLimit) return { result: 'limit' };
         goldChange = -(tower ? ECONOMY.towerCost : ECONOMY.wallCost);
         obstacles.add(cell);
       }
@@ -615,11 +658,12 @@ export class MazeWorld {
   }
 
   private walk(enemy: Monster): boolean {
-    const slow = this.tick < enemy.slowedUntil ? 1 - TOWERS.freeze.slowFraction : 1;
     // Spends time rather than distance, since the speed may change at every cell centre.
     let ticks = 1;
     while (ticks > 0) {
       this.faceNextCell(enemy);
+      // Read at every cell: a monster worn to death comes back unslowed.
+      const slow = this.tick < enemy.slowedUntil ? 1 - TOWERS.freeze.slowFraction : 1;
       const speed = enemy.cellsPerSecond / SIMULATION.tickRate * slow;
       const remaining = 1 - enemy.progress;
       if (speed * ticks + EPSILON < remaining) {
@@ -666,11 +710,15 @@ export class MazeWorld {
     enemy.depart({ x: to.x - from.x, y: to.y - from.y });
   }
 
-  /** Arrives at the centre of the cell it was heading for, validating it if it is the next waypoint. */
+  /**
+   * Arrives at the centre of the cell it was heading for, worn by the route on the way, then
+   * validating it if it is the next waypoint.
+   */
   private enterNextCell(enemy: Monster): Reached {
     enemy.cell = enemy.nextCell!;
     enemy.nextCell = undefined;
     enemy.progress = 0;
+    if (this.routeWear) this.wearDown(enemy);
     if (enemy.cell !== this.waypoints[enemy.nextCheckpoint + 1]) return 'cell';
     enemy.nextCheckpoint++;
     if (enemy.nextCheckpoint < this.nav.fields.length) return 'checkpoint';
@@ -681,6 +729,21 @@ export class MazeWorld {
     this.livesLost += lost;
     this.tally = { ...this.tally, exits: this.tally.exits + 1, livesLost: this.tally.livesLost + lost };
     return 'exit';
+  }
+
+  /**
+   * Spreads the route's wear over all its cells, as a share of the health of the life under
+   * way. It can kill like a tower, but it is not a hit: it triggers no capacity.
+   */
+  private wearDown(enemy: Monster): void {
+    const share = this.routeWearShare / this.nav.distance;
+    if (share === 0) return;
+    const { dealt, killed } = enemy.wear(enemy.maxHp * share);
+    this.damage += dealt;
+    this.routeDamageWave += dealt;
+    this.routeDamageTotal += dealt;
+    // The cell reached is where it dies and comes back.
+    if (killed) this.onKill(enemy, cellPoint(this.map, enemy.cell));
   }
 
   private position(enemy: Monster): Point {

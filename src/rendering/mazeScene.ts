@@ -332,7 +332,9 @@ export function mountMaze(
           g.fillStyle(0x13263f).fillRect(x - 4, y - 4, 2, 3).fillRect(x + 2, y - 4, 2, 3);
         }
         g.fillStyle(0x0b1a2c).fillRect(x - size - 1, y - 13, size * 2 + 2, 4);
-        const hpWidth = Math.ceil(size * 2 * enemy.hp / enemy.maxHp);
+        // Lost health shows in red, from a first pixel: the route wears it off a fraction at a time.
+        g.fillStyle(0xff4f6d).fillRect(x - size, y - 12, size * 2, 2);
+        const hpWidth = Math.min(Math.ceil(size * 2 * enemy.hp / enemy.maxHp), size * 2 - (enemy.hp < enemy.maxHp ? 1 : 0));
         g.fillStyle(0xf4f7fa).fillRect(x - size, y - 12, hpWidth, 2);
         // A crowned species (the boss's gold) keeps its own; elites otherwise wear silver.
         const crownColor = crown ?? (enemy.modifiers.includes('elite') ? ELITE_CROWN : undefined);

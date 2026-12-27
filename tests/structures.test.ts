@@ -117,12 +117,15 @@ describe('upgrades', () => {
     const levels = { damage: 2, speed: 3 };
     const stats = towerStats(TOWERS.dual, levels);
     expect(stats).toEqual({
-      damage: TOWERS.dual.damage + 2 * UPGRADES.damagePerLevel,
+      damage: Math.round(TOWERS.dual.damage * UPGRADES.damageGrowth ** 2),
       range: TOWERS.dual.range,
       targets: TOWERS.dual.targets,
-      shotsPerSecond: TOWERS.dual.shotsPerSecond * (1 + 3 * UPGRADES.speedPerLevel),
+      shotsPerSecond: TOWERS.dual.shotsPerSecond * UPGRADES.speedGrowth ** 3,
     });
     expect(towerStats(TOWERS.short, levels)).not.toHaveProperty('targets');
+    for (let level = 0; level <= 8; level++) {
+      expect(Number.isInteger(towerStats(TOWERS.freeze, { damage: level, speed: 0 }).damage)).toBe(true);
+    }
 
     // One speed level shortens the reload of a real long tower to the upgraded rate, rounded up to whole ticks.
     const world = rich(new MazeWorld(map()));

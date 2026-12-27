@@ -1,7 +1,7 @@
 import type { TowerKind } from '../game/config';
 
 /** Bumped whenever an event or property changes meaning, so reports can tell versions apart. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export type Environment = 'production' | 'development';
 
@@ -30,10 +30,15 @@ export type DefenseState = {
   /** Walls only: towers and ruins excluded. */
   readonly wall_count: number;
   readonly tower_limit: number;
+  readonly wall_limit: number;
+  /** Share of their health the route wears off monsters: 0.3 for 30%, and 0 until it is bought. */
+  readonly route_wear: number;
   readonly rocks_broken: number;
 } & PerTower<'tower_count'> & PerTower<'damage_level'> & PerTower<'speed_level'>;
 
 export type WaveReport = DefenseState & PerTower<'damage'> & {
+  /** Health the route wore off during the wave. */
+  readonly damage_route: number;
   readonly result: 'cleared' | 'defeat';
   readonly kills: number;
   readonly exits: number;
@@ -49,6 +54,7 @@ export type WaveReport = DefenseState & PerTower<'damage'> & {
 export interface GameReport {
   /** Over every palier played. */
   readonly completed_waves: number;
+  /** Towers and route together, rounded like every damage sent. */
   readonly total_damage: number;
   readonly lives: number;
   readonly gold: number;

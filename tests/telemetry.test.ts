@@ -4,7 +4,7 @@ import type { CaptureClient } from '../src/analytics/buffer';
 import { SCHEMA_VERSION } from '../src/analytics/events';
 import type { AnalyticsEvent, GameContext, GameEventName, GameEvents } from '../src/analytics/events';
 import { GameTelemetry } from '../src/analytics/telemetry';
-import { ECONOMY, SIMULATION, SPECIES, TOWER_REFUND, TOWERS, upgradeCost, waveSchedule } from '../src/game/config';
+import { ECONOMY, LIMITS, SHOP, SIMULATION, SPECIES, TOWER_REFUND, TOWERS, upgradeCost, waveSchedule } from '../src/game/config';
 import type { SpeciesId, TowerKind, Wave } from '../src/game/config';
 import type { MazeMap } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
@@ -269,7 +269,34 @@ describe('game telemetry', () => {
     const { damage, lives, gold } = world.stats();
     page.restart();
     expect(page.last('game_abandoned')).toMatchObject({ duration_ms: 12_000 - 5000 - 3000, completed_waves: 2,
-      total_damage: damage, lives, gold });
+      total_damage: Math.round(damage), lives, gold });
+  });
+
+  it('reports the shop purchases and what the route wore off, in whole damage', () => {
+    const page = new Page();
+    const { world } = page;
+    state(world).gold = SHOP.wallPack.cost + SHOP.routeWear.cost + ECONOMY.wallCost;
+    // A wall on the route forces a detour, which the route can then wear monsters on.
+    expect(world.dispatch({ type: 'place', cell: 5 })).toBe('ok');
+    page.launch();
+    expect(page.last('wave_started')).toMatchObject({ wall_limit: LIMITS.walls, route_wear: 0 });
+    page.play();
+    expect(page.last('wave_completed')).toMatchObject({ damage_route: 0 });
+
+    state(world).gold = SHOP.wallPack.cost + SHOP.routeWear.cost;
+    expect(world.dispatch({ type: 'buy', item: 'wallPack' })).toBe('ok');
+    expect(world.dispatch({ type: 'buy', item: 'routeWear' })).toBe('ok');
+    const share = SHOP.routeWear.hpSharePerAddedCell * (world.navigation.distance - world.naturalDistance);
+    page.launch();
+    expect(page.last('wave_started')).toMatchObject({ wall_limit: LIMITS.walls + SHOP.wallPack.walls });
+    expect(page.last('wave_started').route_wear).toBeCloseTo(share, 4);
+    page.play();
+    const report = page.last('wave_completed');
+    expect(report.damage_route).toBe(Math.round(world.stats().routeDamageWave));
+    expect(report.damage_route).toBeGreaterThan(0);
+
+    page.restart();
+    expect(page.last('game_abandoned').total_damage).toBe(Math.round(report.damage_route));
   });
 
   it('carries every common property, with numbered paliers and waves, on every event', () => {

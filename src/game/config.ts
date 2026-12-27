@@ -10,23 +10,26 @@ export const MAP_RUINS = { clustersPerCell: 0.095, minClusterSize: 2, maxCluster
 // Monsters without an explicit `lives` value are worth `defaultMonsterLives`.
 // Each respawn multiplies the monster's maximum health by `respawnHpGrowth`, so farming
 // the same monster for lives gets harder every time.
-export const GAME = { startingLives: 20, defaultMonsterLives: 1, respawnHpGrowth: 1.4 } as const;
+export const GAME = { startingLives: 30, defaultMonsterLives: 1, respawnHpGrowth: 1.8 } as const;
 
 export const SIMULATION = { tickRate: 30 } as const;
 
 // Paliers: once every wave is cleared, the run may go on to the next palier, which plays the
 // same waves in the same order with tougher monsters. There is no last palier. On palier n
-// (from 1), every monster starts with its health × hpGrowth^(n − 1), compounded like respawns.
-export const TIERS = { hpGrowth: 2 } as const;
+// (from 1), every monster starts with its health × tierHpFactor(n), compounded like respawns:
+// the first step up is `firstStep` times steeper than the following ones.
+export const TIERS = { hpGrowth: 2, firstStep: 1.3 } as const;
 
-/** Health factor of every monster on a palier: 1 on the first, × `hpGrowth` on each next one. */
+/** Health factor of every monster on a palier: 1 on the first, then `firstStep` × `hpGrowth`^(n − 1). */
 export function tierHpFactor(tier: number): number {
-  return TIERS.hpGrowth ** (tier - 1);
+  return tier === 1 ? 1 : TIERS.firstStep * TIERS.hpGrowth ** (tier - 1);
 }
 
 export const ECONOMY = {
   startingGold: 30,
+  // Reward of a wave on the first palier; each next one pays `waveRewardGrowth` times more.
   waveReward: 25,
+  waveRewardGrowth: 1.7,
   towerCost: 10,
   // Selling returns the full base price; upgrades are never refunded.
   towerRefundRate: 1,
@@ -34,6 +37,11 @@ export const ECONOMY = {
   wallRefund: 1,
   rockRemovalCost: 20,
 } as const;
+
+/** Gold earned by clearing one wave of a palier. */
+export function waveReward(tier: number): number {
+  return Math.round(ECONOMY.waveReward * ECONOMY.waveRewardGrowth ** (tier - 1));
+}
 
 export function calculateTowerRefund(cost: number, rate: number): number {
   return Math.ceil(cost * rate);
@@ -55,22 +63,45 @@ export type TowerKind = keyof typeof TOWERS;
 
 /**
  * Structures standing on the map at once. Moving one does not count against the limit.
- * Tower slots bought in the shop raise the tower limit for the rest of the run.
+ * Tower slots and wall packs bought in the shop raise a limit for the rest of the run.
  */
 export const LIMITS = { walls: 15, towers: 5 } as const;
 
+export interface ShopEntry {
+  readonly cost: number;
+  readonly stock: number;
+  /** Bought once for the whole run: its stock never comes back. */
+  readonly oncePerRun?: boolean;
+}
+
 // Items bought in the shop between waves (rock demolition is priced in ECONOMY, without
-// stock). Each palier restocks an item to `stock`: what was not bought is not carried over.
+// stock). Each palier restocks an item to `stock`, except one sold once per run: what was
+// not bought is not carried over.
 export const SHOP = {
   // +1 to the tower limit.
   towerSlot: { cost: 80, stock: 1 },
+  // +`walls` to the wall limit; each wall is still paid when placed.
+  wallPack: { cost: 50, stock: 1, walls: 5 },
+  // Every cell the maze adds to the map's initial route wears `hpSharePerAddedCell` of a
+  // monster's maximum health off it on the way to the exit.
+  routeWear: { cost: 100, stock: 1, oncePerRun: true, hpSharePerAddedCell: 0.0015 },
 } as const;
 
 export type ShopItem = keyof typeof SHOP;
+export const SHOP_ITEMS: Readonly<Record<ShopItem, ShopEntry>> = SHOP;
+
+/**
+ * Share of its maximum health a monster loses over the whole route, from the cells the maze
+ * adds to the initial one.
+ */
+export function routeWearShare(naturalDistance: number, distance: number): number {
+  return SHOP.routeWear.hpSharePerAddedCell * Math.max(0, distance - naturalDistance);
+}
 
 // Each tower has two independent upgrade tracks with no cap. The n-th level (from 0) costs
-// ceil(baseCost × costGrowth^n). Damage stays an integer for now.
-export const UPGRADES = { baseCost: 8, costGrowth: 1.5, damagePerLevel: 10, speedPerLevel: 0.2 } as const;
+// ceil(baseCost × costGrowth^n). Each level multiplies its stat: damage stays an integer, the
+// one dealt in combat, while the fire rate is only rounded for display.
+export const UPGRADES = { baseCost: 8, costGrowth: 1.5, damageGrowth: 1.2, speedGrowth: 1.1 } as const;
 
 export type UpgradeTrack = 'damage' | 'speed';
 export type TowerLevels = Readonly<Record<UpgradeTrack, number>>;
@@ -92,9 +123,9 @@ export interface TowerStats {
 /** Effective stats of a tower after its upgrades, from its kind's base stats in TOWERS. */
 export function towerStats(base: TowerStats, levels: TowerLevels): TowerStats {
   return {
-    damage: base.damage + levels.damage * UPGRADES.damagePerLevel,
+    damage: Math.round(base.damage * UPGRADES.damageGrowth ** levels.damage),
     range: base.range,
-    shotsPerSecond: base.shotsPerSecond * (1 + levels.speed * UPGRADES.speedPerLevel),
+    shotsPerSecond: base.shotsPerSecond * UPGRADES.speedGrowth ** levels.speed,
     ...(base.targets === undefined ? {} : { targets: base.targets }),
     ...(base.splash === undefined ? {} : { splash: base.splash }),
   };

@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { ECONOMY, GAME, LIMITS, upgradeCost, WAVES, waveSchedule } from '../src/game/config';
+import { ECONOMY, GAME, LIMITS, SHOP, upgradeCost, WAVES, waveSchedule } from '../src/game/config';
 import { monsterStats } from '../src/game/monster';
 import type { TowerKind, UpgradeTrack } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
@@ -10,13 +10,24 @@ const BUILD_ORDER: readonly TowerKind[] = ['long', 'freeze', 'short', 'dual', 'l
 const TRACKS: readonly UpgradeTrack[] = ['damage', 'speed'];
 
 /**
- * Plays the default seed to the end with an adaptive strategy (build towers while gold and the
- * tower limit allow, then spend the rest on upgrades) and checks the bookkeeping against config.
+ * Plays the default seed to the end with an adaptive strategy (lengthen the route with a few walls,
+ * build towers while gold and the tower limit allow, save for the route wear, then spend the rest
+ * on upgrades) and checks the bookkeeping against config.
  * No expected value is hard-coded: every total is derived from the commands that succeeded, so
  * retuning prices, rewards, monsters or waves does not break the test unless an invariant breaks.
  */
 it('plays the default seed to the end with consistent gold, lives, damage and upgrade bookkeeping', () => {
   const world = new MazeWorld(generateMap('LIME-019'));
+  // A few walls on the route, each kept only if it lengthens it.
+  let spent = 0;
+  for (const cell of world.navigation.routes.flat()) {
+    if (world.structureCounts.walls >= 4) break;
+    const before = world.navigation.distance;
+    if (world.dispatch({ type: 'place', cell }) !== 'ok') continue;
+    if (world.navigation.distance > before) spent += ECONOMY.wallCost;
+    else expect(world.dispatch({ type: 'remove', cell })).toBe('ok');
+  }
+  expect(world.routeWearShare).toBeGreaterThan(0);
   // Cells beside the route but not on it, so the plan follows the map whatever the generator does.
   const route = new Set(world.navigation.routes.flat());
   const sites = [...new Set([...route].flatMap(cell => neighbors(world.map, cell)))]
@@ -24,7 +35,6 @@ it('plays the default seed to the end with consistent gold, lives, damage and up
   const plan = BUILD_ORDER.slice(0, LIMITS.towers).map((tower, i) => [sites[i], tower] as const);
   const built: number[] = [];
   const levels = new Map<number, Record<UpgradeTrack, number>>();
-  let spent = 0;
 
   function prepare() {
     for (const [cell, tower] of plan.slice(built.length)) {
@@ -33,6 +43,11 @@ it('plays the default seed to the end with consistent gold, lives, damage and up
       spent += ECONOMY.towerCost;
       built.push(cell);
       levels.set(cell, { damage: 0, speed: 0 });
+    }
+    if (!world.stats().routeWear) {
+      if (world.stats().gold < SHOP.routeWear.cost) return;
+      expect(world.dispatch({ type: 'buy', item: 'routeWear' })).toBe('ok');
+      spent += SHOP.routeWear.cost;
     }
     // Round-robin upgrades until nothing is affordable; costs grow, so this always ends.
     for (let upgraded = true; upgraded;) {
@@ -68,9 +83,10 @@ it('plays the default seed to the end with consistent gold, lives, damage and up
   expect(stats.lives).toBe(Math.max(0, GAME.startingLives + stats.livesGained - stats.livesLost));
   expect(stats.livesGained).toBeGreaterThanOrEqual(stats.killed);
 
-  // Damage: the global score is exactly the sum of what each tower dealt.
+  // Damage: the global score is exactly the sum of what each tower dealt and the route wore off.
   const towers = world.towerViews();
-  expect(towers.reduce((sum, tower) => sum + tower.damageTotal, 0)).toBeCloseTo(stats.damage);
+  expect(stats.routeDamageTotal).toBeGreaterThan(0);
+  expect(towers.reduce((sum, tower) => sum + tower.damageTotal, stats.routeDamageTotal)).toBeCloseTo(stats.damage);
 
   // Upgrades: each tower holds exactly the levels that were bought.
   for (const tower of towers) expect(tower.levels).toEqual(levels.get(tower.cell));

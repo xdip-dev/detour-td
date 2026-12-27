@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GameTelemetry } from '../src/analytics/telemetry';
-import { ECONOMY, GAME, SHOP, SPECIES } from '../src/game/config';
+import { ECONOMY, GAME, SHOP, SHOP_ITEMS, SPECIES } from '../src/game/config';
 import type { ShopItem, SpeciesId, Wave } from '../src/game/config';
 import type { MazeMap } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
@@ -38,7 +38,8 @@ describe('starting on a later wave', () => {
     const tier = 3;
     const world = new MazeWorld(MAP, WAVES, { tier, wave: WAVES.length, lives: 1_000 });
     for (const item of Object.keys(SHOP) as ShopItem[]) {
-      expect(world.stats().shopStock[item]).toBe(tier * SHOP[item].stock);
+      // An item sold once per run has its single stock, whatever was skipped.
+      expect(world.stats().shopStock[item]).toBe((SHOP_ITEMS[item].oncePerRun ? 1 : tier) * SHOP[item].stock);
     }
     world.dispatch({ type: 'start-wave' });
     for (let i = 0; i < 30000 && world.stats().phase === 'wave'; i++) world.step();

@@ -28,6 +28,9 @@ export interface HitResult {
   readonly killed: boolean;
 }
 
+/** Health below this is what rounding left of an exact kill. */
+const HP_EPSILON = 1e-6;
+
 /** What a monster's capacity is doing, for display. */
 export type AbilityView =
   /** `momentum` goes from 0 (starting speed) to 1 (full charge); `heading` is a unit grid step. */
@@ -115,11 +118,24 @@ export class Monster {
 
   /** Armor is removed from the hit first; a fully absorbed hit still slows a survivor. */
   takeDamage(hit: Hit): HitResult {
-    const dealt = Math.min(Math.max(0, hit.damage - this.stats.armor), this.hp);
+    const result = this.lose(Math.max(0, hit.damage - this.stats.armor));
+    if (!result.killed && hit.slowedUntil !== undefined) this.slowedUntil = hit.slowedUntil;
+    return result;
+  }
+
+  /** Health worn off by the route: no hit, so armor, slow and capacities play no part. */
+  wear(amount: number): HitResult {
+    return this.lose(amount);
+  }
+
+  private lose(amount: number): HitResult {
+    let dealt = Math.min(amount, this.hp);
     this.hp -= dealt;
-    const killed = this.hp === 0;
-    if (!killed && hit.slowedUntil !== undefined) this.slowedUntil = hit.slowedUntil;
-    return { dealt, killed };
+    if (this.hp < HP_EPSILON) {
+      dealt += this.hp;
+      this.hp = 0;
+    }
+    return { dealt, killed: this.hp === 0 };
   }
 
   /** Back stronger after a kill: unslowed, keeping its place and course, at a higher full health. */

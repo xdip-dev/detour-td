@@ -58,7 +58,9 @@ function livesOf(species: SpeciesId): number {
 /** Raises a tower's damage until its first shot kills any fresh monster of the test waves. */
 function overpower(world: MazeWorld, cell: number) {
   const hp = Math.max(...TEST_SPAWNS.map(spawn => monsterStats(spawn).hp));
-  state(world).towers.get(cell)!.levels = { damage: Math.ceil(hp / UPGRADES.damagePerLevel), speed: 0 };
+  const tower = state(world).towers.get(cell)!;
+  const level = Math.ceil(Math.log(hp / TOWERS[tower.kind].damage) / Math.log(UPGRADES.damageGrowth));
+  tower.levels = { damage: Math.max(0, level), speed: 0 };
 }
 function combat(kind: keyof typeof TOWERS) {
   const world = new MazeWorld(map(), TEST_WAVES);

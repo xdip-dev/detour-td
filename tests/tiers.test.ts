@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ECONOMY, LIMITS, MODIFIERS, SHOP, SPECIES, TIERS, tierHpFactor, waveSchedule } from '../src/game/config';
+import { ECONOMY, LIMITS, MODIFIERS, SHOP, SPECIES, TIERS, tierHpFactor, waveReward, waveSchedule } from '../src/game/config';
 import type { ModifierId, SpeciesId, Wave } from '../src/game/config';
 import type { MazeMap } from '../src/game/grid';
 import { createMonster, monsterStats, respawnHp } from '../src/game/monster';
@@ -57,8 +57,24 @@ describe('paliers', () => {
   it('gets harder on every palier, starting from the base game', () => {
     expect(TIERS.hpGrowth).toBeGreaterThan(1);
     expect(tierHpFactor(1)).toBe(1);
-    for (let tier = 1; tier < TIERS_PLAYED; tier++) {
+    // The first step up has a factor of its own; every later one is the same.
+    expect(tierHpFactor(2)).toBeCloseTo(TIERS.firstStep * TIERS.hpGrowth);
+    for (let tier = 2; tier < TIERS_PLAYED; tier++) {
       expect(tierHpFactor(tier + 1) / tierHpFactor(tier)).toBeCloseTo(TIERS.hpGrowth);
+    }
+  });
+
+  it('pays more for every wave on every palier, the last one of a palier at its own rate', () => {
+    expect(waveReward(1)).toBe(ECONOMY.waveReward);
+    const world = survivor();
+    for (let tier = 1; tier <= TIERS_PLAYED; tier++) {
+      expect(waveReward(tier)).toBe(Math.round(ECONOMY.waveReward * ECONOMY.waveRewardGrowth ** (tier - 1)));
+      for (let wave = 0; wave < TEST_WAVES.length; wave++) {
+        const { gold } = world.stats();
+        playWave(world);
+        expect(world.stats().gold - gold).toBe(waveReward(tier));
+      }
+      world.dispatch({ type: 'next-tier' });
     }
   });
 

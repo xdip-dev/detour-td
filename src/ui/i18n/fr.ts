@@ -3,7 +3,7 @@ import type { EditResult } from '../../game/world';
 import { numberFormats, signed } from './format';
 
 const formats = numberFormats('fr-FR');
-const { number, rate, percent } = formats;
+const { number, rate, percent, finePercent } = formats;
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count > 1 ? 's' : ''}`;
@@ -36,7 +36,7 @@ export const fr = {
     close: 'Fermer',
     enabled: 'Statistiques activées',
     disabled: 'Statistiques désactivées',
-    data: 'Detour TD utilise PostHog en Europe pour analyser les visites et ajuster la difficulté. Les données incluent la page visitée, le navigateur, la seed, les tours et leurs améliorations, les dégâts, la vitesse de jeu, les résultats des vagues et le moment où vous quittez une partie.',
+    data: 'Detour TD utilise PostHog en Europe pour analyser les visites et ajuster la difficulté. Les données incluent la page visitée, le navigateur, la seed, les tours et leurs améliorations, les achats du Shop, les dégâts, la vitesse de jeu, les résultats des vagues et le moment où vous quittez une partie.',
     storage: 'Des cookies et le stockage local permettent de reconnaître ce navigateur entre les visites. Les statistiques de jeu commencent à la prochaine partie. Aucun enregistrement vidéo de votre session.',
     control: 'Votre choix est conservé dans ce navigateur. Vous pouvez le modifier sous le plateau via « Confidentialité ». Refuser arrête la collecte sans interrompre la partie.',
     policy: 'Politique de confidentialité de PostHog',
@@ -105,9 +105,9 @@ export const fr = {
     stranded: 'Cette construction coincerait un monstre déjà en route.',
     gold: 'Vous n’avez pas assez d’or pour cette action.',
     'no-tower': 'Seules les tours peuvent être améliorées.',
-    'sold-out': 'Déjà acheté sur ce palier : le stock revient au palier suivant.',
+    'sold-out': 'Article déjà acheté.',
   } as Record<Exclude<EditResult, 'ok' | 'limit'>, string>,
-  limitReached: (walls: number, towers: number) => `Limite atteinte : ${walls} murs et ${towers} tours au maximum. Déplacez ou retirez une construction, ou achetez un emplacement de tour dans le Shop.`,
+  limitReached: (walls: number, towers: number) => `Limite atteinte : ${walls} murs et ${towers} tours au maximum. Déplacez ou retirez une construction, ou augmentez la limite dans le Shop.`,
   seedMissing: 'Saisissez une seed ou tirez-en une au hasard.',
   linkCopied: 'Lien de cette carte copié.',
   linkInAddressBar: 'Le lien est prêt à copier dans la barre d’adresse.',
@@ -124,7 +124,9 @@ export const fr = {
   },
   routeChange: (change: number) => `Trajet : ${signed(change)} cases.`,
   slotBought: (limit: number) => `Emplacement acheté : ${limit} tours au maximum.`,
-  tierStarted: (tier: number, hpFactor: number) => `Palier ${tier} : mêmes vagues, PV des monstres ×${rate(hpFactor)}. Shop réapprovisionné. Préparez la vague 1.`,
+  packBought: (limit: number) => `Pack acheté : ${limit} murs au maximum.`,
+  routeWearBought: (share: number) => `Usure achetée : −${percent(share)} de PV sur ce trajet.`,
+  tierStarted: (tier: number, hpFactor: number, reward: number) => `Palier ${tier} : mêmes vagues, PV des monstres ×${rate(hpFactor)}, +${reward} or par vague terminée. Shop réapprovisionné. Préparez la vague 1.`,
   waveLaunched: (wave: number, monsters: number) => `Vague ${wave} lancée. ${monsters} monstres se dirigent vers la première balise.`,
   runRestarted: 'Nouvelle partie au palier 1 : terrain, or, vies et shop restaurés. Préparez la vague 1.',
   waveSummary: (wave: number, kills: number, exits: number, net: number) => `Vague ${wave} : ${plural(kills, 'élimination')}, ${plural(exits, 'sortie')}, ${signed(net)} ${Math.abs(net) > 1 ? 'vies' : 'vie'}.`,
@@ -182,7 +184,7 @@ export const fr = {
   livesBalance: 'Bilan des vies',
   kills: 'Éliminations',
   usefulDamage: 'Dégâts utiles',
-  nextTierNote: (tier: number, hpFactor: number) => `Au palier ${tier}, les mêmes vagues reviennent avec des PV ×${rate(hpFactor)}. Constructions, améliorations, or et vies sont conservés ; le shop est réapprovisionné.`,
+  nextTierNote: (tier: number, hpFactor: number, reward: number) => `Au palier ${tier}, les mêmes vagues reviennent avec des PV ×${rate(hpFactor)} et rapportent +${reward} or par vague terminée. Constructions, améliorations, or et vies sont conservés ; le shop est réapprovisionné.`,
   replaySameSeed: 'Rejouer la même seed',
 
   // Construction and shop
@@ -220,7 +222,15 @@ export const fr = {
   soldOut: 'Épuisé jusqu’au prochain palier',
   stock: (left: number, total: number) => `Stock ${left} / ${total} sur ce palier`,
   pickRuin: 'Sélectionnez la ruine à démolir sur la carte.',
-  shopHelp: (stock: number) => `Shop ouvert entre les vagues. Chaque palier remet le stock d’emplacements à ${stock}, sans cumul.`,
+  shopHelp: (slots: number, packs: number) => `Shop ouvert entre les vagues. À chaque palier : ${slots} emplacement de tour et ${packs} pack de murs, sans cumul.`,
+  wallPack: (walls: number) => `Pack de ${walls} murs`,
+  wallLimit: 'Murs max',
+  routeWear: 'Usure du trajet',
+  routeWearRule: (share: number) => `${finePercent(share)} des PV max par case ajoutée`,
+  routeWearEstimate: (share: number) => `Estimation : −${percent(share)} de PV sur ce trajet`,
+  routeWearInvite: 'Rallongez le trajet pour user les monstres',
+  routeWearActive: (share: number) => `Actif : −${percent(share)} de PV sur ce trajet`,
+  bought: 'Acheté',
   routeLength: 'Longueur du trajet',
   cells: 'cases',
 
