@@ -8,6 +8,7 @@ const paths = {
   play: 'M3 1h2v1h2v2h3v2h3v1h2v2h-2v1h-3v2H7v2H5v1H3z',
   pause: 'M3 2h4v12H3z M9 2h4v12H9z',
   restart: 'M1 2h2v2h2V2h7v2h2v2h1v6h-2v2h-2v1H5v-2H3v-2h2v1h6v-2h1V6h-2V5H6v1H5v1h2v2H1z',
+  undo: 'M5 2h2v3h5v1h2v2h1v4h-1v2H6v-2h6V8H7v3H5V9H3V7H1V6h2V4h2z',
   table: 'M1 8h3v6H1z M6 2h3v12H6z M11 5h3v9h-3z',
   chevron: 'M1 5h3v2h3v2h2V7h3V5h3v3h-2v2h-3v2H6v-2H3V8H1z',
   close: 'M2 2h3v2h2v2h2V4h2V2h3v3h-2v2h-2v2h2v2h2v3h-3v-2H9v-2H7v2H5v2H2v-3h2V9h2V7H4V5H2z',

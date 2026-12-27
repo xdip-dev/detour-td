@@ -22,7 +22,9 @@ type EditCommand =
   | { type: 'buy'; item: ShopItem };
 // `next-tier` is accepted only once the palier is cleared (victory).
 type WaveCommand = { type: 'start-wave' } | { type: 'restart-waves' } | { type: 'next-tier' };
-export type MazeCommand = EditCommand | WaveCommand;
+// Takes back the last edit of the current preparation; refused once there is none left.
+type UndoCommand = { type: 'undo' };
+export type MazeCommand = EditCommand | WaveCommand | UndoCommand;
 
 export interface EnemyView extends Point {
   id: number;
@@ -46,6 +48,23 @@ interface Tower {
   damageTotal: number;
   /** Useful damage dealt during the current wave, or the last one between waves. */
   damageWave: number;
+}
+
+/** Everything an edit can change between waves, as it was just before that edit. */
+interface Snapshot {
+  // Edits replace these three instead of changing them, so keeping the reference is enough.
+  readonly map: MazeMap;
+  readonly placed: Set<number>;
+  readonly nav: Navigation;
+  /** Copies, in firing order: a tower sold or moved gets back its levels, damage and turn. */
+  readonly towers: Map<number, Tower>;
+  readonly gold: number;
+  readonly goldSpent: number;
+  readonly goldRefunded: number;
+  readonly stock: Record<ShopItem, number>;
+  readonly towerSlots: number;
+  readonly wallPacks: number;
+  readonly routeWear: boolean;
 }
 
 export interface TowerView {
@@ -166,7 +185,7 @@ export class MazeWorld {
   /** Route length of the generated map, before anything is built or demolished. */
   readonly naturalDistance: number;
   private placed = new Set<number>();
-  private readonly towers = new Map<number, Tower>();
+  private towers = new Map<number, Tower>();
   private nav: Navigation;
   private edits = 0;
   private restarts = 0;
@@ -191,6 +210,8 @@ export class MazeWorld {
   private tally: WaveTally = EMPTY_TALLY;
   private goldSpent = 0;
   private goldRefunded = 0;
+  /** One snapshot per edit of the current preparation, latest last; empty outside of it. */
+  private history: Snapshot[] = [];
 
   /**
    * Plays `waves` in order, the game's own by default; tests pass waves of their own.
@@ -225,6 +246,8 @@ export class MazeWorld {
   get ticks(): number { return this.tick; }
   /** Whether the run skipped ahead or chose its lives, unlike a player's. */
   get customStart(): boolean { return this.start !== undefined; }
+  /** Whether an edit of the current preparation can still be taken back. */
+  get canUndo(): boolean { return this.history.length > 0; }
   /** Waves in a palier. */
   get wavesPerTier(): number { return this.waves.length; }
 
@@ -308,10 +331,11 @@ export class MazeWorld {
   }
 
   dispatch(command: EditCommand): EditResult;
-  dispatch(command: WaveCommand): boolean;
+  dispatch(command: WaveCommand | UndoCommand): boolean;
   dispatch(command: MazeCommand): EditResult | boolean;
   dispatch(command: MazeCommand): EditResult | boolean {
     if (command.type === 'restart-waves') { this.resetCombat(); return true; }
+    if (command.type === 'undo') return this.undo();
     if (command.type === 'next-tier') {
       if (this.phase !== 'victory') return false;
       // Everything built, bought and earned stays; only the waves and the shop start over.
@@ -327,6 +351,7 @@ export class MazeWorld {
     if (command.type === 'start-wave') {
       const wave = this.waves[this.wave];
       if (!wave || this.phase !== 'preparation') return false;
+      this.history = [];
       this.schedule = waveSchedule(wave);
       this.wave++;
       this.phase = 'wave';
@@ -342,6 +367,7 @@ export class MazeWorld {
     if (command.type === 'buy') {
       const proposal = this.proposeBuy(command.item);
       if (proposal.result === 'ok') {
+        this.record();
         this.spend(proposal.cost);
         this.stock[command.item]--;
         this.deliver(command.item);
@@ -353,6 +379,7 @@ export class MazeWorld {
     if (command.type === 'upgrade') {
       const proposal = this.proposeUpgrade(command.cell, command.track);
       if (proposal.result === 'ok') {
+        this.record();
         this.spend(proposal.cost);
         proposal.tower.levels = { ...proposal.tower.levels, [command.track]: proposal.tower.levels[command.track] + 1 };
         this.edits++;
@@ -362,6 +389,7 @@ export class MazeWorld {
 
     const proposal = this.propose(command);
     if (proposal.result === 'ok') {
+      this.record();
       if (proposal.goldChange < 0) this.spend(-proposal.goldChange);
       else {
         this.gold += proposal.goldChange;
@@ -435,6 +463,7 @@ export class MazeWorld {
   private resetCombat(): void {
     this.outcomes = [];
     this.jumps = [];
+    this.history = [];
     this.restarts++;
     this.edits++;
     this.currentMap = this.originalMap;
@@ -476,6 +505,43 @@ export class MazeWorld {
     this.lives = lives ?? GAME.startingLives;
     // Skipped paliers leave their stock on sale: a real run could have bought it along the way.
     this.stock = fullShop(tier);
+  }
+
+  /** Call once an edit is accepted, before applying it. An upgrade bought during a wave is final. */
+  private record(): void {
+    if (this.phase !== 'preparation') return;
+    this.history.push({
+      map: this.currentMap,
+      placed: this.placed,
+      nav: this.nav,
+      towers: new Map([...this.towers].map(([cell, tower]) => [cell, { ...tower }])),
+      gold: this.gold,
+      goldSpent: this.goldSpent,
+      goldRefunded: this.goldRefunded,
+      stock: { ...this.stock },
+      towerSlots: this.towerSlots,
+      wallPacks: this.wallPacks,
+      routeWear: this.routeWear,
+    });
+  }
+
+  private undo(): boolean {
+    const last = this.history.pop();
+    if (!last) return false;
+    this.currentMap = last.map;
+    this.placed = last.placed;
+    this.nav = last.nav;
+    this.towers = last.towers;
+    this.gold = last.gold;
+    this.goldSpent = last.goldSpent;
+    this.goldRefunded = last.goldRefunded;
+    this.stock = last.stock;
+    this.towerSlots = last.towerSlots;
+    this.wallPacks = last.wallPacks;
+    this.routeWear = last.routeWear;
+    // The revision still moves forward: the display has to redraw the maze.
+    this.edits++;
+    return true;
   }
 
   /** Applies a bought item for the rest of the run. */

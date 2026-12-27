@@ -280,7 +280,7 @@ body {
 .switch-indicator::after { content: ""; position: absolute; left: 3px; top: 3px; width: 7px; height: 7px; background: var(--muted); }
 .route-toggle[aria-pressed="true"] .switch-indicator { background: var(--select-border); }
 .route-toggle[aria-pressed="true"] .switch-indicator::after { left: 13px; background: var(--chalk); }
-.restart-waves { min-height: 34px; white-space: nowrap; }
+.undo, .restart-waves { min-height: 34px; white-space: nowrap; }
 
 /* Wave schedule: occasional info, so it drops down over the board. */
 .wave-menu { position: relative; }
@@ -573,6 +573,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
 }
 @media (max-width: 620px) {
   .top-bar { gap: 6px; }
+  /* Undo, route and restart share one row; the route's color already tells its state. */
+  .board-footer { gap: 6px; }
+  .board-footer button { padding-inline: 8px; }
+  .board-footer .switch-indicator { display: none; }
   .brand { width: 160px; }
   .command-bar { container-type: normal; }
   .seed-form, .wave-controls { width: 100%; gap: 4px; }

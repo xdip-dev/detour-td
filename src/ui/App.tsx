@@ -135,6 +135,32 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     return () => window.removeEventListener('keydown', onKey);
   }, [moving, tool]);
 
+  const undo = useCallback(() => {
+    const before = world.navigation.distance;
+    if (!world.dispatch({ type: 'undo' })) return;
+    const change = world.navigation.distance - before;
+    setStats(world.stats());
+    setMoving(false);
+    setSelected((cell) => cell !== null && world.structureAt(cell) ? cell : null);
+    setStatus({
+      text: (t) => change === 0 ? t.undone : `${t.undone} ${t.routeChange(change)}`,
+      invalid: false,
+    });
+  }, [world]);
+
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      // `key` follows the keyboard layout, unlike `code`: Z is elsewhere on AZERTY.
+      if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      // Typing a seed keeps the browser's own undo, and a dialog hides the board.
+      if (event.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      undo();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo]);
+
   function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (waveInProgress) return;
@@ -396,6 +422,9 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
               ? `${t.waveSummary(stats.wave, stats.waveTally.kills, stats.waveTally.exits, stats.waveTally.livesGained - stats.waveTally.livesLost)} ${tierCleared ? t.afterTier(stats.tier) : ended ? t.afterRun : t.afterWave}`
               : status.text(t)}</span>
           </div>
+          <button type="button" className="secondary undo" onClick={undo} disabled={!world.canUndo} title={t.undoTitle}>
+            <Icon name="undo" size={15} /> {t.undo}
+          </button>
           <button type="button" className="route-toggle" aria-pressed={showRoute} onClick={() => setShowRoute(!showRoute)}>
             <Icon name="route" size={16} /> {t.route} <span className="switch-indicator" />
           </button>
