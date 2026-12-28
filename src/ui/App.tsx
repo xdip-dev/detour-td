@@ -5,6 +5,8 @@ import { cellPoint } from '../game/grid';
 import { DEFAULT_SEED, ECONOMY, GAME, SHOP, tierHpFactor, TOWERS, TOWER_REFUND, towerStats, upgradeCost, UPGRADES, WAVES, waveReward, waveSchedule } from '../game/config';
 import type { ShopItem, TowerKind, UpgradeTrack } from '../game/config';
 import { dailySeed, generateMap } from '../game/generation';
+import { replayRun, saveRun } from '../game/save';
+import type { SavedRun } from '../game/save';
 import { MazeWorld } from '../game/world';
 import type { EditResult, RunStats, StructureView } from '../game/world';
 import { signed } from './i18n/format';
@@ -17,6 +19,7 @@ import { MazeBoard } from './MazeBoard';
 import { announcedMonsters, MonsterIcon, WaveAnnouncement, WaveDescription } from './monsters';
 import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from '../rendering/structureSprites';
 import { devStart } from './devStart';
+import { forgetRun, readRun, writeRun } from './savedRuns';
 import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
 
 function TerrainIcon({ type }: { type: 'wall' | 'ruin' }) {
@@ -42,9 +45,16 @@ interface Status {
   readonly launch?: boolean;
 }
 
+const DEFAULT_STATUS: Status = { text: (t) => t.defaultHint, invalid: false };
+
 /** Waves cleared on the palier being played; every palier plays all of WAVES. */
 function tierCompleted(stats: RunStats): number {
   return stats.completed - (stats.tier - 1) * WAVES.length;
+}
+
+/** The wave to play next, or the one being played; the last one once the palier is cleared. */
+function currentWave({ phase, wave }: Pick<RunStats, 'phase' | 'wave'>): number {
+  return phase === 'preparation' ? Math.min(wave + 1, WAVES.length) : wave;
 }
 
 function editFeedback(t: Texts, result: Exclude<EditResult, 'ok'>, { wallLimit, towerLimit }: { wallLimit: number; towerLimit: number }): string {
@@ -59,7 +69,14 @@ function seedLink(seed: string): URL {
   return url;
 }
 
-function initialSession() {
+interface Session {
+  readonly seed: string;
+  readonly serial: number;
+  /** A saved run to go on with, instead of starting a new one on the seed. */
+  readonly resumed?: MazeWorld;
+}
+
+function initialSession(): Session {
   const params = new URL(window.location.href).searchParams;
   return { seed: params.get('seed')?.trim().slice(0, SEED_LIMIT) || DEFAULT_SEED, serial: 0 };
 }
@@ -78,12 +95,25 @@ export function App() {
     setSession((previous) => ({ seed, serial: previous.serial + 1 }));
   }
 
-  return <Workbench key={session.serial} seed={session.seed} onGenerate={generate} />;
+  function resume(world: MazeWorld) {
+    setSession((previous) => ({ ...previous, serial: previous.serial + 1, resumed: world }));
+  }
+
+  return <Workbench key={session.serial} seed={session.seed} resumed={session.resumed} onGenerate={generate} onResume={resume} />;
 }
 
-function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: string) => void }) {
+interface WorkbenchProps {
+  seed: string;
+  resumed?: MazeWorld;
+  onGenerate: (seed: string) => void;
+  onResume: (world: MazeWorld) => void;
+}
+
+function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
   const t = useTexts();
-  const [world] = useState(() => new MazeWorld(generateMap(seed), WAVES, urlStart()));
+  const [world] = useState(() => resumed ?? new MazeWorld(generateMap(seed), WAVES, urlStart()));
+  // The run left on this seed, until the player resumes it or starts over: nothing can be built meanwhile.
+  const [saved, setSaved] = useState(() => resumed || world.customStart ? undefined : readRun(seed));
   const [draft, setDraft] = useState(seed);
   const [toolTab, setToolTab] = useState<ToolTab>('construction');
   const [constructionTool, setConstructionTool] = useState<ConstructionTool>('select');
@@ -91,15 +121,19 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
   const [selected, setSelected] = useState<number | null>(null);
   const [moving, setMoving] = useState(false);
   const [showRoute, setShowRoute] = useState(true);
-  const [paused, setPaused] = useState(false);
+  // A run resumed in the middle of a wave waits for the player.
+  const [paused, setPaused] = useState(() => world.stats().phase === 'wave');
   const [speed, setSpeed] = useState<CombatSpeed>(1);
   const [stats, setStats] = useState(() => world.stats());
-  const [status, setStatus] = useState<Status>({ text: (t) => t.defaultHint, invalid: false });
-  const [baseDistance] = useState(world.navigation.distance);
+  const [status, setStatus] = useState<Status>(() => saved ? { text: (t) => t.buildHints.savedRun, invalid: false }
+    : !resumed ? DEFAULT_STATUS
+    : stats.phase === 'wave' ? { text: (t) => t.savedRun.resumedPaused, invalid: false, launch: true }
+    : { text: (t) => t.savedRun.resumed, invalid: false });
+  const baseDistance = world.naturalDistance;
   const distance = world.navigation.distance;
   const { map } = world;
   const waveInProgress = stats.phase === 'wave';
-  const locked = stats.phase !== 'preparation';
+  const locked = stats.phase !== 'preparation' || saved !== undefined;
   const tierCleared = stats.phase === 'victory';
   const ended = tierCleared || stats.phase === 'defeat';
   const nextWave = WAVES[stats.wave];
@@ -112,7 +146,10 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     setStats(next);
   }, [world]);
 
-  useEffect(() => telemetry?.mapReady(world), [world]);
+  // The map is not ready to prepare while a saved run is offered over it.
+  useEffect(() => {
+    if (!saved) telemetry?.mapReady(world);
+  }, [world, saved]);
   useEffect(() => telemetry?.setPaused(paused), [paused]);
   useEffect(() => telemetry?.setSpeed(speed), [speed]);
   useEffect(() => {
@@ -120,6 +157,24 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     window.addEventListener('pagehide', leave);
     return () => window.removeEventListener('pagehide', leave);
   }, []);
+
+  // Saved after every accepted command and wave, then wherever a wave stands when the page goes away.
+  // Until something is played, the previous save stays. A defeat ends the run, and its save with it.
+  const played = world.commands.length;
+  const save = useCallback(() => {
+    if (world.customStart || world.commands.length === 0) return;
+    if (world.stats().phase === 'defeat') forgetRun(seed);
+    else writeRun(seed, { ...saveRun(world), trace: telemetry?.trace(world) });
+  }, [world, seed]);
+  useEffect(save, [save, played, stats.phase]);
+  useEffect(() => {
+    document.addEventListener('visibilitychange', save);
+    window.addEventListener('pagehide', save);
+    return () => {
+      document.removeEventListener('visibilitychange', save);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [save]);
 
   // Escape steps back: cancel a move, then drop the active tool, then clear the inspection.
   useEffect(() => {
@@ -161,6 +216,13 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     return () => window.removeEventListener('keydown', onKey);
   }, [undo]);
 
+  /** The run stays saved on its seed, up to this very moment. */
+  function leaveFor(next: string) {
+    save();
+    telemetry?.leaving(world, 'generate');
+    onGenerate(next);
+  }
+
   function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (waveInProgress) return;
@@ -169,21 +231,18 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
       setStatus({ text: (t) => t.seedMissing, invalid: true });
       return;
     }
-    telemetry?.leaving(world, 'generate');
-    onGenerate(value);
+    leaveFor(value);
   }
 
   function randomSeed() {
     if (waveInProgress) return;
     const [value] = crypto.getRandomValues(new Uint32Array(1));
-    telemetry?.leaving(world, 'generate');
-    onGenerate(`LAB-${value.toString(36).toUpperCase().padStart(7, '0')}`);
+    leaveFor(`LAB-${value.toString(36).toUpperCase().padStart(7, '0')}`);
   }
 
   function loadDailySeed() {
     if (waveInProgress) return;
-    telemetry?.leaving(world, 'generate');
-    onGenerate(dailySeed(new Date()));
+    leaveFor(dailySeed(new Date()));
   }
 
   async function copySeed() {
@@ -300,6 +359,11 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
     });
   }
 
+  function resume(run: MazeWorld) {
+    if (saved?.trace) telemetry?.resumed(run, saved.trace);
+    onResume(run);
+  }
+
   function continueTier() {
     if (!world.dispatch({ type: 'next-tier' })) return;
     telemetry?.tierContinued();
@@ -332,6 +396,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
   function restartWaves() {
     telemetry?.leaving(world, 'restart');
     world.dispatch({ type: 'restart-waves' });
+    if (!world.customStart) forgetRun(seed);
     setStats(world.stats());
     setSelected(null);
     setMoving(false);
@@ -368,7 +433,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
               {stats.tier > 1 && <small>{t.hpFactor(hpFactor)}</small>}</span>
             <span className="hud-stat lives"><Icon name="heart" /><b>{stats.lives}</b> {t.hudLives(stats.lives)}</span>
             <span className="hud-stat gold"><Icon name="coin" /><b>{stats.gold}</b> {t.hudGold}</span>
-            <span className="hud-stat waves"><Icon name="flag" /><b>{stats.phase === 'preparation' ? Math.min(stats.wave + 1, WAVES.length) : stats.wave}</b>/{WAVES.length} {t.hudWaves}</span>
+            <span className="hud-stat waves"><Icon name="flag" /><b>{currentWave(stats)}</b>/{WAVES.length} {t.hudWaves}</span>
             {waveInProgress
               ? <span className="hud-stat"><MonsterIcon species="standard" /><b>{stats.active + stats.waiting}</b> {t.hudRemaining}</span>
               : nextWave && !ended && <span className="hud-stat"><MonsterIcon species="standard" /><b>{waveSchedule(nextWave).length}</b> {t.hudUpcoming}</span>}
@@ -397,6 +462,16 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
             anchor={{ x: selectedPoint.x, y: selectedPoint.y, width: map.width, height: map.height }}
             onClose={() => { setSelected(null); setMoving(false); }}
             onUpgrade={upgrade} onMove={startMove} onSell={() => selected !== null && edit('remove', selected)} />}
+          {saved && <SavedRunPanel seed={seed} run={saved} onResume={resume}
+            onNewRun={() => {
+              setSaved(undefined);
+              setStatus(DEFAULT_STATUS);
+            }}
+            onRefused={() => {
+              forgetRun(seed);
+              setSaved(undefined);
+              setStatus({ text: (t) => t.savedRun.refused, invalid: true });
+            }} />}
           {ended && <section className="result-panel" aria-label={tierCleared ? t.tierReport(stats.tier) : t.finalReport}>
             <h2><img className="terrain-icon" src={tierCleared ? MARKER_SPRITES.checkpoint : MARKER_SPRITES.exit} alt="" />{tierCleared ? t.tierClearedTitle(stats.tier) : t.phases.defeat}</h2>
             <dl className="result-stats">
@@ -428,7 +503,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
           <button type="button" className="route-toggle" aria-pressed={showRoute} onClick={() => setShowRoute(!showRoute)}>
             <Icon name="route" size={16} /> {t.route} <span className="switch-indicator" />
           </button>
-          <button type="button" className="secondary restart-waves" onClick={restartWaves} title={t.resetTitle}>
+          <button type="button" className="secondary restart-waves" onClick={restartWaves} disabled={saved !== undefined} title={t.resetTitle}>
             <Icon name="restart" size={15} /> {waveInProgress ? t.restart : t.replaySeed}
           </button>
         </div>
@@ -461,7 +536,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
             </div>
             <output className="gold-balance" aria-label={t.goldAvailable}><Icon name="coin" />{stats.gold}</output>
           </div>
-          <p className="panel-hint" role="status">{locked ? tierCleared ? t.buildHints.tierCleared : ended ? t.buildHints.ended : t.buildHints.wave : t.buildHints.preparation}</p>
+          <p className="panel-hint" role="status">{saved ? t.buildHints.savedRun : locked ? tierCleared ? t.buildHints.tierCleared : ended ? t.buildHints.ended : t.buildHints.wave : t.buildHints.preparation}</p>
           <div id="construction-panel" role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
             <div className="tool-picker" role="group" aria-label={t.constructionTool}>
               <button type="button" className="select-tool" aria-pressed={constructionTool === 'select' && !moving} onClick={() => chooseConstructionTool('select')}>
@@ -508,7 +583,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
                 </span>
                 <span className="build-cost">{t.gold(ECONOMY.rockRemovalCost)}</span>
               </button>
-              <button className="secondary shop-action" type="button" disabled={world.previewBuy('towerSlot') !== 'ok'} onClick={() => buy('towerSlot')}>
+              <button className="secondary shop-action" type="button" disabled={locked || world.previewBuy('towerSlot') !== 'ok'} onClick={() => buy('towerSlot')}>
                 <span className="shop-copy">
                   <strong>{t.towerSlot}</strong>
                   <small>{t.towerLimit} {stats.towerLimit}{stats.shopStock.towerSlot > 0 && ` → ${stats.towerLimit + 1}`}</small>
@@ -518,7 +593,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
                 </span>
                 <span className="build-cost">{t.gold(SHOP.towerSlot.cost)}</span>
               </button>
-              <button className="secondary shop-action" type="button" disabled={world.previewBuy('wallPack') !== 'ok'} onClick={() => buy('wallPack')}>
+              <button className="secondary shop-action" type="button" disabled={locked || world.previewBuy('wallPack') !== 'ok'} onClick={() => buy('wallPack')}>
                 <span className="shop-copy">
                   <strong>{t.wallPack(SHOP.wallPack.walls)}</strong>
                   <small>{t.wallLimit} {stats.wallLimit}{stats.shopStock.wallPack > 0 && ` → ${stats.wallLimit + SHOP.wallPack.walls}`}</small>
@@ -528,7 +603,7 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
                 </span>
                 <span className="build-cost">{t.gold(SHOP.wallPack.cost)}</span>
               </button>
-              <button className="secondary shop-action" type="button" disabled={world.previewBuy('routeWear') !== 'ok'} onClick={() => buy('routeWear')}>
+              <button className="secondary shop-action" type="button" disabled={locked || world.previewBuy('routeWear') !== 'ok'} onClick={() => buy('routeWear')}>
                 <span className="shop-copy">
                   <strong>{t.routeWear}</strong>
                   <small>{t.routeWearRule(SHOP.routeWear.hpSharePerAddedCell)}</small>
@@ -549,6 +624,69 @@ function Workbench({ seed, onGenerate }: { seed: string; onGenerate: (seed: stri
       </div>
       </main>
     </div>
+  );
+}
+
+/** Longest the page stands still while a saved run is played again. */
+const REPLAY_SLICE_MS = 50;
+/** A run that comes back sooner shows no progress bar, which would only flash. */
+const REPLAY_BAR_DELAY_MS = 300;
+
+/** Offers the run left on this seed, over the board like the results of a run. */
+function SavedRunPanel({ seed, run, onResume, onNewRun, onRefused }: {
+  seed: string;
+  run: SavedRun;
+  onResume: (world: MazeWorld) => void;
+  onNewRun: () => void;
+  onRefused: () => void;
+}) {
+  const t = useTexts();
+  const [loading, setLoading] = useState(false);
+  /** Share of the run played again, once it takes long enough to tell. */
+  const [progress, setProgress] = useState<number>();
+  const { phase, tier, lives, gold } = run.progress;
+  const phaseLabel = phase === 'wave' ? t.phases.wave : phase === 'victory' ? t.phases.tierCleared : t.phases.preparation;
+
+  useEffect(() => {
+    if (!loading) return;
+    const replay = replayRun(generateMap(seed), run);
+    const startedAt = performance.now();
+    // Slice by slice, so that the page keeps drawing and answering in between.
+    function play() {
+      const sliceStart = performance.now();
+      let step = replay.next();
+      while (!step.done && performance.now() - sliceStart < REPLAY_SLICE_MS) step = replay.next();
+      if (!step.done) {
+        if (performance.now() - startedAt > REPLAY_BAR_DELAY_MS) setProgress(step.value);
+        timer = setTimeout(play);
+      } else if (step.value) onResume(step.value);
+      else onRefused();
+    }
+    let timer = setTimeout(play);
+    return () => clearTimeout(timer);
+  }, [loading]);
+
+  return (
+    <section className="result-panel" aria-labelledby="saved-run-title">
+      <h2 id="saved-run-title">{t.savedRun.title}</h2>
+      <dl className="result-stats">
+        <div><dt>{t.tier}</dt><dd>{tier}</dd></div>
+        <div><dt>{t.savedRun.wave}</dt><dd>{currentWave(run.progress)} / {WAVES.length} <small>({phaseLabel})</small></dd></div>
+        <div><dt>{t.livesLeft}</dt><dd>{lives}</dd></div>
+        <div><dt>{t.goldAvailable}</dt><dd>{gold}</dd></div>
+      </dl>
+      <p className="result-note">{t.savedRun.note}</p>
+      <div className="result-actions">
+        <button type="button" className="primary" disabled={loading} autoFocus onClick={() => setLoading(true)}>
+          {loading ? t.savedRun.loading : t.savedRun.resume}
+        </button>
+        {progress === undefined
+          ? <button type="button" className="secondary" disabled={loading} onClick={onNewRun}>{t.savedRun.newRun}</button>
+          : <div className="share-bar" role="progressbar" aria-label={t.savedRun.loading} aria-valuenow={Math.round(progress * 100)}>
+            <span style={{ width: `${progress * 100}%` }} />
+          </div>}
+      </div>
+    </section>
   );
 }
 

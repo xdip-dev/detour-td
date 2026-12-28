@@ -356,6 +356,8 @@ body {
 .result-stats small { color: var(--dim); }
 .result-note { margin: 0; color: var(--muted); font-size: .76rem; line-height: 1.45; }
 .result-actions { display: grid; gap: 8px; }
+/* Takes the room of the button it replaces, so that the panel keeps its size. */
+.result-actions .share-bar { margin-block: 17px; }
 
 @media (prefers-reduced-motion: reduce) {
   .inspector-popover { animation: none; }

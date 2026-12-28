@@ -26,6 +26,12 @@ type WaveCommand = { type: 'start-wave' } | { type: 'restart-waves' } | { type: 
 type UndoCommand = { type: 'undo' };
 export type MazeCommand = EditCommand | WaveCommand | UndoCommand;
 
+/** An accepted command and the tick it was given at; between waves, the tick stands still. */
+export interface PlayedCommand {
+  readonly tick: number;
+  readonly command: MazeCommand;
+}
+
 export interface EnemyView extends Point {
   id: number;
   species: SpeciesId;
@@ -212,6 +218,7 @@ export class MazeWorld {
   private goldRefunded = 0;
   /** One snapshot per edit of the current preparation, latest last; empty outside of it. */
   private history: Snapshot[] = [];
+  private log: PlayedCommand[] = [];
 
   /**
    * Plays `waves` in order, the game's own by default; tests pass waves of their own.
@@ -246,6 +253,8 @@ export class MazeWorld {
   get ticks(): number { return this.tick; }
   /** Whether the run skipped ahead or chose its lives, unlike a player's. */
   get customStart(): boolean { return this.start !== undefined; }
+  /** Every command accepted since the run began: with the map, all it takes to play the run again. */
+  get commands(): readonly PlayedCommand[] { return this.log; }
   /** Whether an edit of the current preparation can still be taken back. */
   get canUndo(): boolean { return this.history.length > 0; }
   /** Waves in a palier. */
@@ -334,6 +343,14 @@ export class MazeWorld {
   dispatch(command: WaveCommand | UndoCommand): boolean;
   dispatch(command: MazeCommand): EditResult | boolean;
   dispatch(command: MazeCommand): EditResult | boolean {
+    const result = this.apply(command);
+    // A restart opens a new run: it empties the log instead of joining it.
+    if (command.type === 'restart-waves') this.log = [];
+    else if (result === true || result === 'ok') this.log.push({ tick: this.tick, command });
+    return result;
+  }
+
+  private apply(command: MazeCommand): EditResult | boolean {
     if (command.type === 'restart-waves') { this.resetCombat(); return true; }
     if (command.type === 'undo') return this.undo();
     if (command.type === 'next-tier') {

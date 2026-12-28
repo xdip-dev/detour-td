@@ -36,7 +36,7 @@ export const fr = {
     close: 'Fermer',
     enabled: 'Statistiques activées',
     disabled: 'Statistiques désactivées',
-    data: 'Detour TD utilise PostHog en Europe pour analyser les visites et ajuster la difficulté. Les données incluent la page visitée, le navigateur, la seed, les tours et leurs améliorations, les achats du Shop, les dégâts, la vitesse de jeu, les résultats des vagues et le moment où vous quittez une partie.',
+    data: 'Detour TD utilise PostHog en Europe pour analyser les visites et ajuster la difficulté. Les données incluent la page visitée, le navigateur, la seed, les tours et leurs améliorations, les achats du Shop, les dégâts, la vitesse de jeu, les résultats des vagues et les moments où vous quittez ou reprenez une partie.',
     storage: 'Des cookies et le stockage local permettent de reconnaître ce navigateur entre les visites. Les statistiques de jeu commencent à la prochaine partie. Aucun enregistrement vidéo de votre session.',
     control: 'Votre choix est conservé dans ce navigateur. Vous pouvez le modifier sous le plateau via « Confidentialité ». Refuser arrête la collecte sans interrompre la partie.',
     policy: 'Politique de confidentialité de PostHog',
@@ -190,6 +190,19 @@ export const fr = {
   nextTierNote: (tier: number, hpFactor: number, reward: number) => `Au palier ${tier}, les mêmes vagues reviennent avec des PV ×${rate(hpFactor)} et rapportent +${reward} or par vague terminée. Constructions, améliorations, or et vies sont conservés ; le shop est réapprovisionné.`,
   replaySameSeed: 'Rejouer la même seed',
 
+  // Saved run
+  savedRun: {
+    title: 'Partie sauvegardée',
+    wave: 'Vague',
+    note: 'Sauvegardée automatiquement dans ce navigateur. Une nouvelle partie la remplacera dès votre première action.',
+    resume: 'Reprendre la partie',
+    loading: 'Chargement de la partie…',
+    newRun: 'Nouvelle partie',
+    resumed: 'Partie reprise là où elle s’était arrêtée.',
+    resumedPaused: 'Partie reprise en plein combat. Elle est en pause : relancez-la quand vous voulez.',
+    refused: 'Sauvegarde incompatible avec les règles actuelles du jeu. Nouvelle partie.',
+  },
+
   // Construction and shop
   construction: 'Construction',
   mazeTools: 'Outils du labyrinthe',
@@ -199,6 +212,7 @@ export const fr = {
     ended: 'Partie terminée. Rejouez pour construire.',
     wave: 'Construction et shop disponibles entre les vagues',
     preparation: 'Préparez votre défense avant la vague.',
+    savedRun: 'Reprenez la partie ou recommencez.',
   },
   constructionTool: 'Outil de construction',
   selection: 'Sélection',

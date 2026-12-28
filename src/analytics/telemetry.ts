@@ -16,22 +16,33 @@ export interface TelemetryOptions {
   readonly environment: Environment;
 }
 
-/** A game runs from its first accepted launch until a defeat, an abandon or a replay. */
-interface Game {
+interface GameProgress {
   readonly id: string;
-  readonly world: MazeWorld;
-  readonly seed: string;
-  readonly startedAt: number;
-  readonly pausedBefore: number;
   /** Last wave launched: closing events between waves refer to it. */
   tier: number;
   wave: number;
   inWave: boolean;
   waveStartTick: number;
-  prepMs: number;
   /** The world's gold ledger when the current wave's preparation began. */
   spentBefore: number;
   refundedBefore: number;
+}
+
+/** A game runs from its first accepted launch until a defeat, an abandon or a replay. */
+interface Game extends GameProgress {
+  readonly world: MazeWorld;
+  readonly seed: string;
+  readonly startedAt: number;
+  readonly pausedBefore: number;
+  prepMs: number;
+}
+
+/** Kept with a saved run, so that a later visit goes on with its game instead of losing track of it. */
+export interface RunTrace {
+  /** Time spent on the preparation under way, or on the one before the wave being played. */
+  readonly prepMs: number;
+  /** Absent before the first launch, and for a run that began unmeasured. */
+  readonly game?: GameProgress & { readonly durationMs: number };
 }
 
 /** The game a new launch would follow, kept across map changes until that launch. */
@@ -64,6 +75,28 @@ export class GameTelemetry {
     if (this.world === world) return;
     this.world = world;
     this.prepStartedAt = this.options.now();
+  }
+
+  /** What to save with the run, for `resumed` to go on from. */
+  trace(world: MazeWorld): RunTrace {
+    const game = this.game?.world === world ? this.game : null;
+    const prepMs = game?.inWave ? game.prepMs : this.options.now() - this.prepStartedAt;
+    if (!game) return { prepMs };
+    const { id, tier, wave, inWave, waveStartTick, spentBefore, refundedBefore } = game;
+    const durationMs = this.report(world).duration_ms;
+    return { prepMs, game: { id, tier, wave, inWave, waveStartTick, spentBefore, refundedBefore, durationMs } };
+  }
+
+  /** Call when a saved run comes back, before its map is shown. The time spent away does not count. */
+  resumed(world: MazeWorld, { prepMs, game }: RunTrace): void {
+    const now = this.options.now();
+    const { phase } = world.stats();
+    this.world = world;
+    this.prepStartedAt = now - prepMs;
+    if (!game || phase === 'defeat') return;
+    const { durationMs, ...progress } = game;
+    this.game = { ...progress, world, seed: world.map.seed, prepMs, startedAt: now - durationMs, pausedBefore: this.pausedNow(now) };
+    this.emit('game_resumed', { ...this.report(world), phase });
   }
 
   /** Call right after `start-wave` was accepted. */

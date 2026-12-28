@@ -4,6 +4,7 @@ import type { CaptureClient } from '../src/analytics/buffer';
 import { SCHEMA_VERSION } from '../src/analytics/events';
 import type { AnalyticsEvent, GameContext, GameEventName, GameEvents } from '../src/analytics/events';
 import { GameTelemetry } from '../src/analytics/telemetry';
+import type { RunTrace } from '../src/analytics/telemetry';
 import { ECONOMY, LIMITS, SHOP, SIMULATION, SPECIES, TOWER_REFUND, TOWERS, upgradeCost, waveSchedule } from '../src/game/config';
 import type { SpeciesId, TowerKind, Wave } from '../src/game/config';
 import type { MazeMap } from '../src/game/grid';
@@ -34,17 +35,21 @@ class Page {
   readonly events: AnalyticsEvent[] = [];
   time = 0;
   private ids = 0;
-  readonly telemetry = new GameTelemetry({
-    sink: event => this.events.push(event),
-    now: () => this.time,
-    newId: () => `game-${++this.ids}`,
-    gameVersion: 'test',
-    environment: 'development',
-  });
+  telemetry = this.visit();
   world!: MazeWorld;
   ticks = 0;
 
   constructor(seed = 'A') { this.open(seed); }
+
+  private visit() {
+    return new GameTelemetry({
+      sink: event => this.events.push(event),
+      now: () => this.time,
+      newId: () => `game-${++this.ids}`,
+      gameVersion: 'test',
+      environment: 'development',
+    });
+  }
 
   private open(seed: string) {
     this.world = new MazeWorld(map(seed), TEST_WAVES);
@@ -58,6 +63,25 @@ class Page {
   generate(seed: string) {
     this.telemetry.leaving(this.world, 'generate');
     this.open(seed);
+  }
+
+  /** What the browser gives back of the trace saved with the run. */
+  saved(): RunTrace { return JSON.parse(JSON.stringify(this.telemetry.trace(this.world))); }
+
+  /** Takes a run up again. Its own world stands for the replay, which the save tests hold to be identical. */
+  resume(world: MazeWorld, trace: RunTrace) {
+    this.world = world;
+    this.telemetry.resumed(world, trace);
+    this.telemetry.mapReady(world);
+  }
+
+  /** Closes the page, then resumes the run in a new one, whose clock starts over. */
+  reload() {
+    this.telemetry.pageLeft();
+    const trace = this.saved();
+    this.time = 0;
+    this.telemetry = this.visit();
+    this.resume(this.world, trace);
   }
 
   launch() {
@@ -350,6 +374,99 @@ describe('game telemetry', () => {
     expect(page.last('wave_completed')).toMatchObject({ game_id: 'game-1', result: 'defeat' });
     page.telemetry.pageLeft();
     expect(page.names().filter(name => name === 'game_left')).toHaveLength(1);
+  });
+
+  it('tells the same story of a run, whether or not it was left and resumed along the way', () => {
+    /** Plays the same run every time, handing over at each point where a player may leave. */
+    function story(pause: (page: Page) => void): AnalyticsEvent[] {
+      const page = new Page();
+      const { world } = page;
+      const then = (ms: number) => { page.time += ms; pause(page); };
+      const buy = () => {
+        state(world).gold = upgradeCost(0) * 10;
+        expect(world.dispatch({ type: 'upgrade', cell: ROW_1 + 1, track: 'damage' })).toBe('ok');
+      };
+      state(world).gold = ECONOMY.towerCost + ECONOMY.wallCost;
+      expect(world.dispatch({ type: 'place', cell: ROW_1 + 1, tower: 'long' })).toBe('ok');
+      then(1000);
+      expect(world.dispatch({ type: 'place', cell: ROW_2 + 5 })).toBe('ok');
+      expect(world.dispatch({ type: 'remove', cell: ROW_2 + 5 })).toBe('ok');
+      page.time += 200;
+      for (let i = 0; i < TEST_WAVES.length; i++) {
+        page.launch();
+        then(30);
+        page.play(40);
+        buy();
+        then(4000);
+        page.telemetry.setPaused(true);
+        then(500);
+        page.telemetry.setPaused(false);
+        page.play();
+        then(70);
+        if (world.stats().phase === 'victory') break;
+        buy();
+        then(600);
+      }
+      page.continueTier();
+      then(8000);
+      page.launch();
+      page.play(10);
+      page.time += 9;
+      page.restart();
+      return page.events;
+    }
+
+    const events = story(page => page.reload());
+    const visits = events.filter(({ name }) => name === 'game_left' || name === 'game_resumed');
+    expect(events.filter(event => !visits.includes(event))).toEqual(story(() => {}));
+    // Every departure is answered by a return, on the same figures.
+    expect(new Set(visits.map(({ properties }) => 'phase' in properties && properties.phase))).toEqual(new Set(['preparation', 'wave', 'victory']));
+    for (let i = 0; i < visits.length; i += 2) {
+      expect(visits[i].name).toBe('game_left');
+      expect(visits[i + 1]).toEqual({ name: 'game_resumed', properties: visits[i].properties });
+    }
+  });
+
+  it('takes a game up again on its seed after another one, and links its replay to it', () => {
+    const page = new Page('A');
+    const first = page.world;
+    page.launch();
+    page.time = 100;
+    page.play();
+    const trace = page.saved();
+    page.generate('B');
+    page.launch();
+    page.telemetry.setPaused(true);
+    page.time = 5000;
+    page.telemetry.setPaused(false);
+    page.play();
+    page.time = 9000;
+    page.telemetry.leaving(page.world, 'generate');
+    page.resume(first, trace);
+    expect(page.last('game_abandoned')).toMatchObject({ game_id: 'game-2', seed: 'B' });
+    expect(page.last('game_resumed')).toMatchObject({ game_id: 'game-1', seed: 'A', tier: 1, wave: 1, completed_waves: 1, phase: 'preparation', duration_ms: 100 });
+
+    state(first).lives = 1;
+    page.launch();
+    page.play();
+    expect(page.names().slice(-4)).toEqual(['game_resumed', 'wave_started', 'wave_completed', 'game_over']);
+    expect(page.last('game_over')).toMatchObject({ game_id: 'game-1', wave: 2 });
+    page.restart();
+    page.launch();
+    expect(page.last('game_restarted')).toMatchObject({ game_id: 'game-3', previous_game_id: 'game-1', same_seed: true, previous_result: 'defeat' });
+  });
+
+  it('stays silent on a run that began unmeasured, however often it is resumed', () => {
+    const page = new Page();
+    // Launched before the player agreed: the telemetry never heard of it.
+    expect(page.world.dispatch({ type: 'start-wave' })).toBe(true);
+    page.play();
+    page.reload();
+    page.launch();
+    page.play(5);
+    page.reload();
+    page.play();
+    expect(page.events).toEqual([]);
   });
 
   it('never lets a failing sink stop the game', () => {

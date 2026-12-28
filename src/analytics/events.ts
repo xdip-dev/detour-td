@@ -1,7 +1,7 @@
 import type { TowerKind } from '../game/config';
 
 /** Bumped whenever an event or property changes meaning, so reports can tell versions apart. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export type Environment = 'production' | 'development';
 
@@ -58,7 +58,7 @@ export interface GameReport {
   readonly total_damage: number;
   readonly lives: number;
   readonly gold: number;
-  /** Visible real time since the first launch, pauses deducted. */
+  /** Visible real time since the first launch, over every visit, pauses deducted. */
   readonly duration_ms: number;
 }
 
@@ -76,9 +76,12 @@ export interface GameEvents {
   readonly wave_completed: WaveReport;
   readonly tier_completed: { readonly completed_waves: number; readonly lives: number; readonly gold: number };
   readonly game_over: GameReport;
+  /** On `generate`, the run stays saved on its seed: `game_resumed` may follow. */
   readonly game_abandoned: GameReport & { readonly phase: 'preparation' | 'wave'; readonly reason: 'restart' | 'generate' };
-  /** The page is closing or reloading with a game under way; a page restored by the browser may resume it. */
+  /** The page is closing or reloading with a game under way: `game_resumed` may follow, or more events if the browser restores the page. */
   readonly game_left: GameReport & { readonly phase: 'preparation' | 'wave' | 'victory' };
+  /** The player took the saved run up again: the same game goes on, on the figures it was left with. */
+  readonly game_resumed: GameReport & { readonly phase: 'preparation' | 'wave' | 'victory' };
   readonly game_restarted: Relaunch & { readonly previous_result: PreviousResult };
 }
 

@@ -24,7 +24,7 @@ export const en: Texts = {
     close: 'Close',
     enabled: 'Analytics enabled',
     disabled: 'Analytics disabled',
-    data: 'Detour TD uses PostHog in Europe to measure visits and tune difficulty. Data includes the page you visit, browser, map seed, towers and their upgrades, shop purchases, damage, game speed, wave results and when you leave a run.',
+    data: 'Detour TD uses PostHog in Europe to measure visits and tune difficulty. Data includes the page you visit, browser, map seed, towers and their upgrades, shop purchases, damage, game speed, wave results and when you leave or resume a run.',
     storage: 'Cookies and local storage help recognise this browser across visits. Gameplay analytics start with your next run. We do not record session videos.',
     control: 'This browser remembers your choice. You can change it under the board via Privacy. Declining stops collection without interrupting play.',
     policy: 'PostHog privacy policy',
@@ -177,6 +177,19 @@ export const en: Texts = {
   nextTierNote: (tier, hpFactor, reward) => `On tier ${tier}, the same waves return with HP ×${rate(hpFactor)} and pay +${reward} gold per cleared wave. Structures, upgrades, gold and lives carry over; the shop is restocked.`,
   replaySameSeed: 'Replay the same seed',
 
+  // Saved run
+  savedRun: {
+    title: 'Saved run',
+    wave: 'Wave',
+    note: 'Saved automatically in this browser. A new run will replace it as soon as you make a move.',
+    resume: 'Resume run',
+    loading: 'Loading the run…',
+    newRun: 'New run',
+    resumed: 'Run resumed where it stopped.',
+    resumedPaused: 'Run resumed in the middle of a wave. It is paused: carry on whenever you like.',
+    refused: 'This save doesn’t fit the current rules of the game. New run.',
+  },
+
   // Construction and shop
   construction: 'Build',
   mazeTools: 'Maze tools',
@@ -186,6 +199,7 @@ export const en: Texts = {
     ended: 'Run over. Replay to build.',
     wave: 'Building and shop available between waves',
     preparation: 'Prepare your defense before the wave.',
+    savedRun: 'Resume the run or start over.',
   },
   constructionTool: 'Build tool',
   selection: 'Select',

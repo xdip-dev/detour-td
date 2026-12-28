@@ -4,6 +4,7 @@ import { monsterStats } from '../src/game/monster';
 import type { TowerKind, UpgradeTrack } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import { neighbors } from '../src/game/grid';
+import { replayRun, saveRun } from '../src/game/save';
 import { MazeWorld } from '../src/game/world';
 
 const BUILD_ORDER: readonly TowerKind[] = ['long', 'freeze', 'short', 'dual', 'long'];
@@ -102,4 +103,11 @@ it('plays the default seed to the end with consistent gold, lives, damage and up
     expect(stats.lives).toBe(0);
     expect(stats.completed).toBeLessThan(WAVES.length);
   }
+
+  // Save: the player's commands alone lead to the same end.
+  const replay = replayRun(generateMap('LIME-019'), saveRun(world));
+  let step = replay.next();
+  while (!step.done) step = replay.next();
+  expect(step.value?.stats()).toEqual(stats);
+  expect(step.value?.towerViews()).toEqual(towers);
 });
