@@ -3,11 +3,12 @@ import { GAME, MODIFIERS, SIMULATION, SPECIES, TOWERS } from '../src/game/config
 import type { ModifierId, MonsterSpec, SpeciesId, StatChange } from '../src/game/config';
 import { ARCHETYPE_CLASSES, createMonster, monsterStats, respawnHp } from '../src/game/monster';
 import type { MonsterStats } from '../src/game/monster';
+import { PLAIN } from './helpers';
 
 const ID = 0;
 const CELL = 0;
 const ORIGIN = { x: 0, y: 0 };
-const KIND: SpeciesId = 'heavy';
+const KIND = PLAIN;
 const DAMAGE = TOWERS.short.damage;
 const SLOW_UNTIL = Math.ceil(TOWERS.freeze.slowSeconds * SIMULATION.tickRate);
 
@@ -181,7 +182,7 @@ describe('Monster armor', () => {
   it('removes its armor from every hit', () => {
     const target = monster(ARMORED);
     const { armor, hp } = target.stats;
-    const damage = armor + DAMAGE;
+    const damage = armor + hp / 2;
     expect(target.takeDamage({ damage })).toEqual({ dealt: damage - armor, killed: false });
     expect(target.hp).toBe(hp - (damage - armor));
   });

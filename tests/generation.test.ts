@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAP_SIZE } from '../src/game/config';
+import { MAP_CHECKPOINTS, MAP_RUINS, MAP_SIZE } from '../src/game/config';
 import { dailySeed, generateMap } from '../src/game/generation';
 import { cellPoint, itinerary, neighbors } from '../src/game/grid';
 import { buildNavigation } from '../src/game/navigation';
@@ -8,6 +8,8 @@ const generationSampleCount = 2_000;
 const generationSizes = [{ width: 14, height: 10 }, { width: 24, height: 18 }, { width: 32, height: 22 }];
 
 describe('generation', () => {
+  const { minCount, maxCount, minDistance } = MAP_CHECKPOINTS;
+
   it('reproduces the same terrain and ordered waypoints for a seed', () => {
     const [size] = generationSizes;
     const map = generateMap('LIME-018', size);
@@ -24,6 +26,8 @@ describe('generation', () => {
 
   it('generates legal ordered routes across 2,000 seeds and three map sizes', () => {
     const countsBySize = generationSizes.map(() => new Set<number>());
+    let ruins = 0;
+    let clusters = 0;
     for (let i = 0; i < generationSampleCount; i++) {
       const sizeIndex = i % generationSizes.length;
       const map = generateMap(`seed-${i}`, generationSizes[sizeIndex]);
@@ -33,10 +37,12 @@ describe('generation', () => {
         throw new Error(`Invalid waypoints: ${map.seed}`);
       }
       countsBySize[sizeIndex].add(map.checkpoints.length);
+      ruins += map.terrain.size;
+      clusters += Math.floor(map.width * map.height * MAP_RUINS.clustersPerCell);
       const checkpoints = map.checkpoints.map(cell => cellPoint(map, cell));
       checkpoints.forEach(({ x, y }, index) => {
         for (const other of checkpoints.slice(0, index)) {
-          if (Math.abs(x - other.x) + Math.abs(y - other.y) < 3) {
+          if (Math.abs(x - other.x) + Math.abs(y - other.y) < minDistance) {
             throw new Error(`Checkpoints too close: ${map.seed}`);
           }
         }
@@ -48,14 +54,18 @@ describe('generation', () => {
         }
       });
     }
-    countsBySize.forEach(counts => expect(counts).toEqual(new Set([3, 4, 5, 6])));
+    const everyCount = Array.from({ length: maxCount - minCount + 1 }, (_, i) => minCount + i);
+    countsBySize.forEach(counts => expect(counts).toEqual(new Set(everyCount)));
+    // Clusters overlap and routes are carved through them: both only ever leave fewer ruins.
+    expect(ruins).toBeLessThanOrEqual(clusters * MAP_RUINS.maxClusterSize);
+    expect(ruins > 0).toBe(clusters > 0);
   });
 
-  it('allows the first three checkpoints to appear in any quadrant', () => {
-    const quadrantsByIndex = Array.from({ length: 3 }, () => new Set<number>());
+  it('allows the checkpoints every map has to appear in any quadrant', () => {
+    const quadrantsByIndex = Array.from({ length: minCount }, () => new Set<number>());
     for (let i = 0; i < 64; i++) {
       const map = generateMap(`quadrants-${i}`);
-      map.checkpoints.slice(0, 3).forEach((cell, index) => {
+      map.checkpoints.slice(0, minCount).forEach((cell, index) => {
         const { x, y } = cellPoint(map, cell);
         quadrantsByIndex[index].add(Number(x >= map.width / 2) + 2 * Number(y >= map.height / 2));
       });

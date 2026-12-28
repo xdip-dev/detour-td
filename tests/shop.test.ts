@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { BLINK, ECONOMY, GAME, LIMITS, SHOP, SPECIES, TOWERS } from '../src/game/config';
+import { BLINK, ECONOMY, GAME, LIMITS, SHOP, SIMULATION, SPECIES, TOWERS } from '../src/game/config';
 import type { SpeciesId, Wave } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import type { MazeMap } from '../src/game/grid';
 import { respawnHp } from '../src/game/monster';
 import type { Monster } from '../src/game/monster';
 import { MazeWorld } from '../src/game/world';
+import { PLAIN, stepUntil } from './helpers';
 
-// Three rows: the route runs along row 0, rows 1 and 2 are free to build on.
-const WIDTH = 60;
+// Three rows: the route runs along row 0, rows 1 and 2 are free to build on, with room for every
+// wall a palier lets a run own.
+const WIDTH = Math.max(60, 10 + 2 * (LIMITS.walls + SHOP.wallPack.stock * SHOP.wallPack.walls));
 function map(terrain: readonly number[] = []): MazeMap {
   return { width: WIDTH, height: 3, seed: 'test', terrain: new Set(terrain),
     spawn: 0, checkpoints: [WIDTH - 3, WIDTH - 2, WIDTH - 1], exit: WIDTH * 2 - 1 };
@@ -16,7 +18,6 @@ function map(terrain: readonly number[] = []): MazeMap {
 const at = (x: number, y: number) => y * WIDTH + x;
 
 const species = Object.keys(SPECIES) as SpeciesId[];
-const PLAIN = species.find(id => SPECIES[id].archetype === 'walker' && (SPECIES[id].armor ?? 0) === 0)!;
 const ARMORED = species.find(id => (SPECIES[id].armor ?? 0) > 0)!;
 const BLINKER = species.find(id => SPECIES[id].archetype === 'blinker')!;
 
@@ -65,27 +66,31 @@ function expectedShare(world: MazeWorld): number {
 }
 
 describe('wall pack', () => {
-  it('raises the wall limit once per palier and keeps it', () => {
-    const { walls, stock } = SHOP.wallPack;
+  it('raises the wall limit within the palier stock, and keeps it', () => {
+    const { cost, walls, stock } = SHOP.wallPack;
     const world = new MazeWorld(map(), lone(PLAIN));
     state(world).lives = 1_000_000;
-    state(world).gold = 1_000;
+    state(world).gold = 1_000_000;
     expect(world.stats()).toMatchObject({ wallLimit: LIMITS.walls, shopStock: { wallPack: stock } });
     for (let i = 0; i < LIMITS.walls; i++) expect(world.dispatch({ type: 'place', cell: at(i, 2) })).toBe('ok');
     expect(world.dispatch({ type: 'place', cell: at(LIMITS.walls, 2) })).toBe('limit');
 
-    const gold = world.stats().gold;
-    expect(world.dispatch({ type: 'buy', item: 'wallPack' })).toBe('ok');
-    // The pack raises the limit without giving walls: each is still paid when placed.
-    expect(world.stats()).toMatchObject({ gold: gold - SHOP.wallPack.cost, wallLimit: LIMITS.walls + walls });
-    for (let i = LIMITS.walls; i < LIMITS.walls + walls; i++) expect(world.dispatch({ type: 'place', cell: at(i, 2) })).toBe('ok');
-    expect(world.stats().gold).toBe(gold - SHOP.wallPack.cost - walls * ECONOMY.wallCost);
-    expect(world.dispatch({ type: 'place', cell: at(LIMITS.walls + walls, 2) })).toBe('limit');
+    let limit: number = LIMITS.walls;
+    for (let bought = 1; bought <= stock; bought++) {
+      const { gold } = world.stats();
+      expect(world.dispatch({ type: 'buy', item: 'wallPack' })).toBe('ok');
+      // The pack raises the limit without giving walls: each is still paid when placed.
+      expect(world.stats()).toMatchObject({ gold: gold - cost, wallLimit: limit + walls });
+      for (let i = limit; i < limit + walls; i++) expect(world.dispatch({ type: 'place', cell: at(i, 2) })).toBe('ok');
+      limit += walls;
+      expect(world.stats().gold).toBe(gold - cost - walls * ECONOMY.wallCost);
+      expect(world.dispatch({ type: 'place', cell: at(limit, 2) })).toBe('limit');
+    }
     expect(world.dispatch({ type: 'buy', item: 'wallPack' })).toBe('sold-out');
 
     for (let i = 0; i < 3; i++) { launch(world); finish(world); }
     expect(world.dispatch({ type: 'next-tier' })).toBe(true);
-    expect(world.stats()).toMatchObject({ wallLimit: LIMITS.walls + walls, shopStock: { wallPack: stock } });
+    expect(world.stats()).toMatchObject({ wallLimit: limit, shopStock: { wallPack: stock } });
   });
 });
 
@@ -166,6 +171,7 @@ describe('route wear: during a wave', () => {
   it('costs nothing without added cells, and never heals on a shorter route', () => {
     // A rock on row 0 makes the hand-written map's route longer than it could be.
     const world = new MazeWorld(map([at(5, 0)]), lone(PLAIN));
+    state(world).lives = 1_000_000;
     buy(world, 'routeWear');
     for (const shortened of [false, true]) {
       if (shortened) {
@@ -220,7 +226,7 @@ describe('route wear: during a wave', () => {
     expect(world.stats().damage - before.damage).toBeCloseTo(0.001, 9);
     // The same share applies to the new maximum health.
     const { hp } = monster, cell = monster.cell;
-    while (monster.cell === cell) world.step();
+    stepUntil(world, () => monster.cell !== cell);
     expect(hp - monster.hp).toBeCloseTo(monster.maxHp * expectedShare(world) / world.navigation.distance, 9);
   });
 
@@ -231,10 +237,8 @@ describe('route wear: during a wave', () => {
     state(world).gold = ECONOMY.towerCost;
     expect(world.dispatch({ type: 'place', cell: at(1, 1), tower: 'long' })).toBe('ok');
     const monster = launch(world);
-    state(world).towers.get(at(1, 1))!.readyAt = Infinity;
-    // It dies on the first cell it reaches: the tower is ready for that very tick.
-    monster.hp = 0.001;
-    while (monster.progress + monster.cellsPerSecond / 30 < 1) world.step();
+    // One tick away from its first cell, where it dies: the tower is ready for that very tick.
+    Object.assign(monster, { hp: 0.001, progress: 1 - monster.cellsPerSecond / SIMULATION.tickRate });
     state(world).towers.get(at(1, 1))!.readyAt = 0;
     world.step();
     expect(monster.deaths).toBe(1);

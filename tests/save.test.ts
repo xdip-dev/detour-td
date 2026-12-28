@@ -146,17 +146,16 @@ describe('saved run', () => {
   });
 
   it('tells how far it has been played again, all along', () => {
+    // Always forward, from the start to the end, and never long without a word: even a slow phone
+    // plays a thousand ticks within a frame, so the page can stay alive.
+    const LONGEST = 1000;
     const world = betweenWaves();
-    while (world.stats().tier < 4) {
+    while (world.ticks <= 2 * LONGEST) {
       accept(world, { type: world.stats().phase === 'victory' ? 'next-tier' : 'start-wave' });
       play(world);
     }
     const shares: number[] = [];
     expect(resumeRun(MAP, stored(world), WAVES, shares)).toBeDefined();
-    // Always forward, from the start to the end, and never long without a word: even a slow phone
-    // plays a thousand ticks within a frame, so the page can stay alive.
-    const LONGEST = 1000;
-    expect(world.ticks).toBeGreaterThan(2 * LONGEST);
     const steps = [...shares, 1].map((share, i) => share - (shares[i - 1] ?? 0));
     expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...steps) * world.ticks).toBeLessThanOrEqual(LONGEST);

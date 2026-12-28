@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { ECONOMY, GAME, MODIFIERS, SIMULATION, SPECIES, TOWERS, UPGRADES, WAVES, waveSchedule } from '../src/game/config';
-import type { ModifierId, SpeciesId, Wave } from '../src/game/config';
+import type { ModifierId, MonsterSpec, SpeciesId, Wave } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import type { MazeMap } from '../src/game/grid';
 import { createMonster, monsterStats, respawnHp } from '../src/game/monster';
 import type { Monster } from '../src/game/monster';
 import { MazeWorld } from '../src/game/world';
+import { PLAIN } from './helpers';
 
 function map(length = 80): MazeMap {
   return { width: length, height: 3, seed: 'test', terrain: new Set([length * 3 - 1]),
     spawn: 0, checkpoints: [length - 3, length - 2, length - 1], exit: length * 2 - 1 };
 }
 // Rule tests play waves of their own, so rebalancing the game's WAVES never breaks them;
-// only the checks of the real waves and the determinism run read those. Every monster is
-// of the first unarmored species, which every tower hurts.
-const PLAIN = (Object.keys(SPECIES) as SpeciesId[]).find(species => (SPECIES[species].armor ?? 0) === 0)!;
+// only the checks of the real waves and the determinism run read those.
 const TEST_WAVES: readonly Wave[] = [
   { groups: [{ species: PLAIN, count: 4, startTick: 0, intervalTicks: 36 }] },
   { groups: [
@@ -43,6 +42,8 @@ type Internals = {
 };
 const NO_LEVELS = { damage: 0, speed: 0 };
 function state(world: MazeWorld) { return world as unknown as Internals; }
+/** Enough health to outlive every hit of a scenario. */
+const STURDY = 1_000_000;
 function enemy(id: number, x: number, hp: number = SPECIES[PLAIN].hp, species: SpeciesId = PLAIN) {
   return Object.assign(createMonster(id, { species }, x, { x, y: 0 }), { hp });
 }
@@ -50,6 +51,10 @@ function enemy(id: number, x: number, hp: number = SPECIES[PLAIN].hp, species: S
 function placeAt(x: number) {
   const cell = Math.floor(x);
   return { cell, nextCell: cell + 1, progress: x - cell, previous: { x, y: 0 }, nextCheckpoint: 0 };
+}
+/** How far along row 0, on each side, a tower of this range hits from cell 81, one row below x = 1. */
+function reach(range: number): number {
+  return Math.sqrt(range ** 2 - 1);
 }
 /** Lives an unmodified monster of this species returns on a kill and costs on an exit. */
 function livesOf(species: SpeciesId): number {
@@ -122,10 +127,11 @@ describe('solo lifecycle', () => {
 
   it('restores rocks, budget, navigation, counters and cooldowns without auto-launch', () => {
     const original = map(); const world = new MazeWorld(original, TEST_WAVES);
-    state(world).gold = ECONOMY.rockRemovalCost + ECONOMY.towerCost + ECONOMY.wallCost;
+    state(world).gold = ECONOMY.rockRemovalCost + 2 * ECONOMY.towerCost + ECONOMY.wallCost;
     expect(world.dispatch({ type: 'break-rock', cell: 239 })).toBe('ok');
     expect(world.dispatch({ type: 'place', cell: 81, tower: 'freeze' })).toBe('ok');
     expect(world.dispatch({ type: 'place', cell: 82 })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: 83, tower: 'long' })).toBe('ok');
     world.dispatch({ type: 'start-wave' }); steps(world, 60);
     expect(world.stats().damage).toBeGreaterThan(0);
     world.dispatch({ type: 'restart-waves' });
@@ -196,11 +202,10 @@ describe('useful damage and tower roles', () => {
 
   it('fires one blast centered on the tower and hits only enemies in range, once each', () => {
     const world = combat('short');
-    const { damage } = TOWERS.short;
-    // The tower stands on (1, 1); enemies stand on (x, 0).
-    const near = enemy(100, 2, damage / 2);
-    const opposite = enemy(101, 0);
-    const outside = enemy(102, 3);
+    const { damage, range } = TOWERS.short;
+    const near = Object.assign(enemy(100, 1, damage / 2), placeAt(1 + reach(range) / 2));
+    const opposite = Object.assign(enemy(101, 1), placeAt(1 - Math.min(1, reach(range)) / 2));
+    const outside = Object.assign(enemy(102, 1), placeAt(1.5 + reach(range)));
     state(world).enemies = [near, opposite, outside];
     const before = world.stats();
     expect(world.step()).toEqual([{ cell: 81, kind: 'short', target: { x: 1, y: 1 } }]);
@@ -254,8 +259,8 @@ describe('useful damage and tower roles', () => {
 
   it('keeps a respawned monster out of reach for the rest of the tick, then targetable again', () => {
     const world = combat('long');
-    state(world).towers.set(82, { kind: 'long', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
-    state(world).towers.set(83, { kind: 'short', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
+    state(world).towers.set(82, { kind: 'short', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
+    state(world).towers.set(83, { kind: 'long', readyAt: 0, levels: NO_LEVELS, damageTotal: 0, damageWave: 0 });
     state(world).enemies = [enemy(100, 2, 1)];
     const before = world.stats();
     expect(world.step().map(shot => shot.cell)).toEqual([81]);
@@ -270,10 +275,11 @@ describe('useful damage and tower roles', () => {
   });
 
   it('counts only the damage left after armor, for the run and the tower', () => {
-    const armored = (Object.keys(SPECIES) as SpeciesId[]).find(species => (SPECIES[species].armor ?? 0) > 0)!;
-    const { hp, armor } = monsterStats({ species: armored });
+    // Armor worth half a shot, whatever the bestiary holds.
+    const spec: MonsterSpec = { species: PLAIN, modifiers: [['armored', TOWERS.long.damage / 2]] };
+    const { hp, armor } = monsterStats(spec);
     const world = combat('long');
-    state(world).enemies = [enemy(100, 1, hp, armored)];
+    state(world).enemies = [createMonster(100, spec, 1, { x: 1, y: 0 })];
     const before = world.stats();
     const towerBefore = state(world).towers.get(81)!.damageWave;
     world.step();
@@ -293,14 +299,17 @@ describe('useful damage and tower roles', () => {
     expect(world.enemyViews()[0].modifiers).toEqual([]);
   });
 
-  it('multishot chooses two distinct targets', () => {
+  it('multishot chooses distinct targets, as many as it shoots at once', () => {
+    const { damage, range, targets } = TOWERS.dual;
     const world = combat('dual');
-    state(world).enemies = [enemy(100, 1), enemy(101, 2), enemy(102, 3)];
+    // All in range, one too many.
+    state(world).enemies = Array.from({ length: targets + 1 }, (_, i) =>
+      Object.assign(enemy(100 + i, 1), placeAt(1 + reach(range) / 2 * i / targets)));
     const shots = world.step();
-    expect(shots).toHaveLength(2);
-    expect(shots[0].target).not.toEqual(shots[1].target);
+    expect(shots).toHaveLength(targets);
+    expect(new Set(shots.map(shot => shot.target.x)).size).toBe(targets);
     const hp = SPECIES[PLAIN].hp;
-    expect(world.enemyViews().map(e => e.hp)).toEqual([hp - TOWERS.dual.damage, hp - TOWERS.dual.damage, hp]);
+    expect(world.enemyViews().map(e => e.hp)).toEqual([...Array(targets).fill(hp - damage), hp]);
   });
 
   it('freeze hits and slows every enemy around its target in one shot, and a kill clears the slow', () => {
@@ -325,7 +334,7 @@ describe('useful damage and tower roles', () => {
     const { range, splash, damage } = TOWERS.freeze;
     const hp = SPECIES[PLAIN].hp;
     // The tower stands one row below the enemies.
-    const edge = 1 + Math.sqrt(range ** 2 - 1);
+    const edge = 1 + reach(range);
     const world = combat('freeze');
     // First in spawn order, but out of range: it is not aimed at, only caught in the burst.
     state(world).enemies = [
@@ -345,26 +354,29 @@ describe('useful damage and tower roles', () => {
 
   it('refreshes a nonstacking slow, expires exactly, and does not alter spawns', () => {
     const world = combat('freeze');
-    state(world).enemies = [enemy(100, 1, 100)];
+    state(world).enemies = [enemy(100, 1, STURDY)];
     world.step();
     const base = SPECIES[PLAIN].cellsPerSecond / SIMULATION.tickRate;
+    const slowed = base * (1 - TOWERS.freeze.slowFraction);
     let previous = world.enemyViews()[0].x;
     world.step();
-    expect(world.enemyViews()[0].x - previous).toBeCloseTo(base * 0.65);
+    expect(world.enemyViews()[0].x - previous).toBeCloseTo(slowed, 9);
     state(world).towers.get(81)!.readyAt = 0;
     const oldExpiry = state(world).enemies[0].slowedUntil;
     world.step();
+    // Counted again from this hit, two ticks after the first, rather than added to it.
     expect(state(world).enemies[0].slowedUntil).toBe(oldExpiry + 2);
     state(world).towers.clear();
     const expires = state(world).enemies[0].slowedUntil;
-    while (state(world).tick < expires - 1) {
+    for (let tick = world.ticks + 1; tick < expires; tick++) {
       previous = world.enemyViews()[0].x; world.step();
-      expect(world.enemyViews()[0].x - previous).toBeCloseTo(base * 0.65);
+      expect(world.enemyViews()[0].x - previous).toBeCloseTo(slowed, 9);
     }
     previous = world.enemyViews()[0].x; world.step();
     expect(world.enemyViews()[0].slowed).toBe(false);
-    expect(world.enemyViews()[0].x - previous).toBeCloseTo(base);
-    expect(world.stats().waiting).toBe(TEST_WAVES[0].groups[0].count - 2);
+    expect(world.enemyViews()[0].x - previous).toBeCloseTo(base, 9);
+    const { ticks } = world;
+    expect(world.stats().waiting).toBe(waveSchedule(TEST_WAVES[0]).filter(spawn => spawn.tick >= ticks).length);
   });
 
   it('credits each tower its own useful damage, per wave and in total, kept on move and dropped on sale', () => {

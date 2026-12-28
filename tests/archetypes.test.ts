@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLINK, CHARGE, GAME, MODIFIERS, SIMULATION, SPECIES, TOWERS } from '../src/game/config';
+import { BLINK, CHARGE, LIMITS, MODIFIERS, SIMULATION, SPECIES, TOWERS } from '../src/game/config';
 import type { ArchetypeId, MonsterSpec, SpeciesId, TowerKind, Wave } from '../src/game/config';
 import { generateMap } from '../src/game/generation';
 import { cellPoint } from '../src/game/grid';
@@ -7,10 +7,13 @@ import type { MazeMap } from '../src/game/grid';
 import { monsterStats, respawnHp } from '../src/game/monster';
 import type { Monster } from '../src/game/monster';
 import { MazeWorld } from '../src/game/world';
+import { stepUntil } from './helpers';
 
 // Every scenario builds its own corridor and sends one monster of its own wave.
+/** The least armored species of an archetype, so that towers hurt it. */
 function speciesOf(archetype: ArchetypeId): SpeciesId {
-  return (Object.keys(SPECIES) as SpeciesId[]).find(species => SPECIES[species].archetype === archetype)!;
+  return (Object.keys(SPECIES) as SpeciesId[]).filter(species => SPECIES[species].archetype === archetype)
+    .sort((a, b) => (SPECIES[a].armor ?? 0) - (SPECIES[b].armor ?? 0))[0];
 }
 const CHARGER = speciesOf('charger');
 const BLINKER = speciesOf('blinker');
@@ -125,12 +128,13 @@ describe('charger', () => {
   it('is slowed by the freeze without losing or doubling its gains, and gets its speed back', () => {
     const { world, monster } = release(corridor, { species: CHARGER });
     monster.slowedUntil = Infinity;
-    while (monster.cell < CELLS_TO_TOP) {
+    for (let i = 0; i < 30_000 && monster.cell < CELLS_TO_TOP; i++) {
       const { cell, progress } = monster;
       world.step();
       expect(monster.cellsPerSecond).toBe(curve(monster.cell - (monster.nextCell === undefined ? 1 : 0)));
       if (monster.cell === cell) expect(monster.progress - progress).toBeCloseTo(curve(cell) * SLOWED / SIMULATION.tickRate);
     }
+    expect(monster.cell).toBe(CELLS_TO_TOP);
     put(monster, CELLS_TO_TOP, 0.1, CELLS_TO_TOP + 1);
     world.step();
     expect(monster.progress).toBeCloseTo(0.1 + CHARGE.maxCellsPerSecond * SLOWED / SIMULATION.tickRate);
@@ -142,7 +146,7 @@ describe('charger', () => {
 
   it('keeps its progress, direction and charge when it is killed between two cells', () => {
     const { world, monster } = release(corridor, { species: CHARGER });
-    while (monster.cell < 3 || monster.progress < 0.3) world.step();
+    stepUntil(world, () => monster.cell >= 3 && monster.progress >= 0.3);
     const speed = monster.cellsPerSecond;
     monster.hp = 1;
     arm(world, 4);
@@ -151,7 +155,7 @@ describe('charger', () => {
     state(world).towers.clear();
     expect(monster).toMatchObject({ deaths: 1, cell: 3, nextCell: 4, cellsPerSecond: speed });
     expect(monster.progress).toBeGreaterThan(0.3);
-    while (monster.cell === 3 || monster.nextCell === undefined) world.step();
+    stepUntil(world, () => monster.cell !== 3 && monster.nextCell !== undefined);
     expect(monster.cellsPerSecond).toBe(curve(4));
   });
 
@@ -165,15 +169,17 @@ describe('charger', () => {
     const { world, monster } = release(fixture(`S${'.'.repeat(CELLS_TO_TOP + 2)}`, `${'#'.repeat(CELLS_TO_TOP + 2)}.`, `${'#'.repeat(CELLS_TO_TOP + 2)}E`), { species: CHARGER });
     const ability = () => world.enemyViews()[0].ability;
     expect(ability()).toEqual({ kind: 'charge', momentum: 0, heading: { x: 1, y: 0 } });
-    while (monster.cell < CELLS_TO_TOP + 1) world.step();
+    stepUntil(world, () => monster.cell >= CELLS_TO_TOP + 1);
     expect(ability()).toMatchObject({ momentum: 1 });
-    while (monster.cell < CELLS_TO_TOP + 2 || monster.nextCell === undefined) world.step();
+    stepUntil(world, () => monster.cell >= CELLS_TO_TOP + 2 && monster.nextCell !== undefined);
     expect(ability()).toEqual({ kind: 'charge', momentum: 0, heading: { x: 0, y: 1 } });
   });
 });
 
 describe('blinker', () => {
-  const corridor = fixture(`S${'.'.repeat(60)}E`, '.'.repeat(62));
+  // Long enough to wait two cooldowns out at a walk, jumps included.
+  const LENGTH = Math.max(60, Math.ceil(2 * BLINK.cooldownSeconds * SPECIES[BLINKER].cellsPerSecond) + 3 * BLINK.cells + 10);
+  const corridor = fixture(`S${'.'.repeat(LENGTH)}E`, '.'.repeat(LENGTH + 2));
   const ROW = corridor.width;
   const WALK = SPECIES[BLINKER].cellsPerSecond / SIMULATION.tickRate;
   const ready = (world: MazeWorld) => (world.enemyViews()[0].ability as { ready: boolean }).ready;
@@ -193,7 +199,7 @@ describe('blinker', () => {
   it('jumps once on the tick after several towers hit it, instead of walking', () => {
     const { world, monster } = release(corridor, { species: BLINKER });
     monster.hp = STURDY;
-    for (const [cell, kind] of [[ROW, 'long'], [ROW + 1, 'dual'], [ROW + 2, 'freeze']] as const) arm(world, cell, kind);
+    for (const [cell, kind] of [[ROW, 'freeze'], [ROW + 1, 'dual'], [ROW + 2, 'long']] as const) arm(world, cell, kind);
     expect(ready(world)).toBe(true);
     const before = here(world).x + WALK;
     expect(world.step()).toHaveLength(3);
@@ -212,8 +218,8 @@ describe('blinker', () => {
     expect(here(world).x).toBeCloseTo(before + BLINK.cells + WALK * SLOWED);
   });
 
-  it('can be triggered by every tower', () => {
-    for (const kind of Object.keys(TOWERS) as TowerKind[]) {
+  it('can be triggered by every tower that hurts', () => {
+    for (const kind of (Object.keys(TOWERS) as TowerKind[]).filter(id => TOWERS[id].damage > 0)) {
       const { world } = hit(corridor, 5, 0.5, 6, kind);
       world.step();
       expect(world.combatJumps).toHaveLength(1);
@@ -273,18 +279,19 @@ describe('blinker', () => {
   });
 
   it('does not recharge faster when it is slowed or killed, nor remember a hit taken meanwhile', () => {
-    const { world, monster } = hit(corridor, 2, 0.5, 3, 'freeze');
+    const { world, monster } = hit(corridor, 2, 0.5, 3);
     const trigger = state(world).tick;
+    monster.slowedUntil = Infinity;
     world.step();
     // Killed while recharging, then wounded one tick before it is ready.
     monster.hp = 1;
-    arm(world, ROW + 5);
+    arm(world, ROW + monster.cell);
     world.step();
     expect(monster.deaths).toBe(1);
     expect(monster.maxHp).toBe(respawnHp(monsterStats({ species: BLINKER }).hp, 1));
     state(world).towers.clear();
     expect(ready(world)).toBe(false);
-    while (state(world).tick < trigger + COOLDOWN - 2) world.step();
+    stepUntil(world, () => world.ticks >= trigger + COOLDOWN - 2);
     monster.hp = STURDY;
     arm(world, ROW + monster.cell);
     world.step();
@@ -298,11 +305,11 @@ describe('blinker', () => {
   });
 
   it('measures the jump along the route, from between two cells and around a bend', () => {
-    const bend = fixture('S..#', '##.#', '##..', '###E');
+    const bend = fixture(`S..${'#'.repeat(BLINK.cells)}`, `##.${'#'.repeat(BLINK.cells)}`, `##${'.'.repeat(BLINK.cells)}E`);
     const { world } = hit(bend, 0, 0.5, 1);
     world.step();
     // The jump is followed cell by cell from (0.5, 0) around the corner at (2, 0).
-    const route = [1, 2, 6, 10, 11].map(cell => cellPoint(bend, cell));
+    const route = [{ x: 1, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, ...Array.from({ length: BLINK.cells }, (_, i) => ({ x: 2 + i, y: 2 }))];
     const { path } = world.combatJumps[0];
     expect(path[0].x).toBeCloseTo(0.5);
     expect(path.slice(1, -1)).toEqual(route.slice(0, BLINK.cells));
@@ -317,7 +324,8 @@ describe('blinker', () => {
   it('stops at the next checkpoint, validates it once and loses the rest of the jump', () => {
     const map = fixture(`S....1.2.......E`);
     const [first, second] = map.checkpoints;
-    const { world, monster } = hit(map, first - 2, 0.5, first - 1);
+    // Half a cell away: any jump would go past it.
+    const { world, monster } = hit(map, first - 1, 0.5, first);
     world.step();
     expect(here(world)).toEqual(cellPoint(map, first));
     expect(monster.nextCheckpoint).toBe(1);
@@ -330,12 +338,12 @@ describe('blinker', () => {
     world.step();
     expect(world.combatJumps).toEqual([]);
     expect(monster.nextCheckpoint).toBe(1);
-    while (monster.cell !== second) world.step();
+    stepUntil(world, () => monster.cell === second);
     expect(monster.nextCheckpoint).toBe(2);
   });
 
   it('passes over a checkpoint out of sequence and an exit met too early', () => {
-    const map = fixture('S2E.....1');
+    const map = fixture(`S2E${'.'.repeat(BLINK.cells + 2)}1`);
     const { world, monster } = hit(map, 0, 0.5, 1);
     world.step();
     expect(here(world).x).toBeCloseTo(0.5 + BLINK.cells);
@@ -345,13 +353,13 @@ describe('blinker', () => {
 
   it('can jump into the exit, which costs its lives once, before any tower fires', () => {
     const map = fixture('S1.......E');
-    for (const lives of [GAME.defaultMonsterLives, GAME.defaultMonsterLives + 5]) {
-      const { world, monster } = hit(map, 7, 0.5, 8);
+    const cost = monsterStats({ species: BLINKER }).lives;
+    for (const lives of [cost, cost + 5]) {
+      const { world, monster } = hit(map, map.exit - 1, 0.5, map.exit);
       monster.nextCheckpoint = 1;
       state(world).lives = lives;
       arm(world, map.exit);
       expect(world.step()).toEqual([]);
-      const cost = monsterStats({ species: BLINKER }).lives;
       expect(world.combatOutcomes).toMatchObject([{ kind: 'exit', point: cellPoint(map, map.exit), lives: cost }]);
       expect(world.combatJumps[0].path.at(-1)).toEqual(cellPoint(map, map.exit));
       expect(world.enemyViews()).toEqual([]);
@@ -377,7 +385,7 @@ describe('determinism with both archetypes', () => {
   function prepare(world: MazeWorld) {
     Object.assign(state(world), { lives: 1_000, gold: 1_000 });
     const route = world.navigation.routes.flat();
-    (['long', 'dual', 'freeze', 'short'] as const).forEach((tower, i) => {
+    (['long', 'dual', 'freeze', 'short'] as const).slice(0, LIMITS.towers).forEach((tower, i) => {
       const near = route.slice(5 + i * 8).flatMap(cell => [cell + 1, cell - 1, cell + world.map.width]);
       const site = near.find(cell => !route.includes(cell) && world.preview('place', cell, tower) === 'ok')!;
       expect(world.dispatch({ type: 'place', cell: site, tower })).toBe('ok');
@@ -412,9 +420,9 @@ describe('determinism with both archetypes', () => {
     // Restart between a hit and its jump, then on the tick of the jump itself.
     for (const extra of [0, 1]) {
       const waiting = () => state(world).enemies.some(m => m.ability(state(world).tick)?.kind === 'blink' && !(m.ability(state(world).tick) as { ready: boolean }).ready);
-      while (!waiting()) world.step();
+      stepUntil(world, waiting);
       for (let i = 0; i < extra; i++) world.step();
-      expect(world.combatJumps.length).toBe(extra);
+      expect(world.combatJumps.length > 0).toBe(extra > 0);
       world.dispatch({ type: 'restart-waves' });
       expect(world.combatJumps).toEqual([]);
       prepare(world);

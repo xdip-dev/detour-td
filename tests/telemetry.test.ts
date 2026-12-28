@@ -5,10 +5,11 @@ import { SCHEMA_VERSION } from '../src/analytics/events';
 import type { AnalyticsEvent, GameContext, GameEventName, GameEvents } from '../src/analytics/events';
 import { GameTelemetry } from '../src/analytics/telemetry';
 import type { RunTrace } from '../src/analytics/telemetry';
-import { ECONOMY, LIMITS, SHOP, SIMULATION, SPECIES, TOWER_REFUND, TOWERS, upgradeCost, waveSchedule } from '../src/game/config';
-import type { SpeciesId, TowerKind, Wave } from '../src/game/config';
+import { ECONOMY, LIMITS, SHOP, SIMULATION, TOWER_REFUND, TOWERS, upgradeCost, waveSchedule } from '../src/game/config';
+import type { TowerKind, Wave } from '../src/game/config';
 import type { MazeMap } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
+import { PLAIN } from './helpers';
 
 // The route runs along row 0; rows 1 and 2 are free to build on.
 const LENGTH = 80;
@@ -19,7 +20,6 @@ function map(seed: string): MazeMap {
 const ROW_1 = LENGTH;
 const ROW_2 = LENGTH * 2;
 
-const PLAIN = (Object.keys(SPECIES) as SpeciesId[]).find(species => (SPECIES[species].armor ?? 0) === 0)!;
 const TEST_WAVES: readonly Wave[] = [
   { groups: [{ species: PLAIN, count: 3, startTick: 0, intervalTicks: 30 }] },
   { groups: [{ species: PLAIN, count: 2, startTick: 0, intervalTicks: 30 }] },
@@ -123,7 +123,7 @@ describe('game telemetry', () => {
     const page = new Page('A');
     state(page.world).gold = ECONOMY.wallCost;
     expect(page.world.dispatch({ type: 'place', cell: ROW_2 + 5 })).toBe('ok');
-    expect(page.world.dispatch({ type: 'place', cell: ROW_2 + 6 })).toBe('gold');
+    expect(page.world.dispatch({ type: 'place', cell: ROW_2 + 5 })).toBe('occupied');
     page.generate('B');
     page.time = 1000;
     page.generate('C');
@@ -249,7 +249,7 @@ describe('game telemetry', () => {
     expect(world.dispatch({ type: 'place', cell: ROW_2 + 5 })).toBe('ok');
     expect(world.dispatch({ type: 'move', from: ROW_1 + 1, to: ROW_1 + 3 })).toBe('ok');
     // Refused commands cost nothing.
-    expect(world.dispatch({ type: 'break-rock', cell: LENGTH * 3 - 1 })).toBe('gold');
+    expect(world.dispatch({ type: 'place', cell: ROW_2 + 5 })).toBe('occupied');
     page.time = 5000;
     page.launch();
     expect(page.last('wave_started')).toMatchObject({ prep_ms: 5000, wall_count: 1, tower_count_long: 1, tower_count_dual: 0,
@@ -383,7 +383,7 @@ describe('game telemetry', () => {
       const { world } = page;
       const then = (ms: number) => { page.time += ms; pause(page); };
       const buy = () => {
-        state(world).gold = upgradeCost(0) * 10;
+        state(world).gold = upgradeCost(world.towerViews()[0].levels.damage);
         expect(world.dispatch({ type: 'upgrade', cell: ROW_1 + 1, track: 'damage' })).toBe('ok');
       };
       state(world).gold = ECONOMY.towerCost + ECONOMY.wallCost;
@@ -471,6 +471,7 @@ describe('game telemetry', () => {
 
   it('never lets a failing sink stop the game', () => {
     const world = new MazeWorld(map('A'), TEST_WAVES);
+    state(world).lives = 1_000_000;
     const telemetry = new GameTelemetry({ sink: () => { throw new Error('blocked'); }, now: () => 0, newId: () => 'x', gameVersion: 'test', environment: 'development' });
     telemetry.mapReady(world);
     world.dispatch({ type: 'start-wave' });

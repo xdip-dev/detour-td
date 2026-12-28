@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { ECONOMY, LIMITS, SIMULATION, TOWERS, towerStats, upgradeCost, UPGRADES } from '../src/game/config';
+import { ECONOMY, LIMITS, SIMULATION, TOWER_REFUND, TOWERS, towerStats, upgradeCost, UPGRADES } from '../src/game/config';
 import type { MazeMap } from '../src/game/grid';
 import { MazeWorld } from '../src/game/world';
+import { PLAIN } from './helpers';
 
 // Three rows: the route runs along row 0, rows 1 and 2 are free to build on.
 function map(length = 80): MazeMap {
@@ -13,36 +14,43 @@ function state(world: MazeWorld) { return world as unknown as Internals; }
 function rich(world: MazeWorld) { state(world).gold = 10_000; return world; }
 
 describe('selling', () => {
-  it('refunds the full base price of a tower but none of its upgrades', () => {
+  it('refunds a tower from its base price, but none of its upgrades', () => {
+    // Selling for more than the price would make gold out of nothing.
+    expect(TOWER_REFUND).toBeLessThanOrEqual(ECONOMY.towerCost);
+    expect(ECONOMY.wallRefund).toBeLessThanOrEqual(ECONOMY.wallCost);
     const world = rich(new MazeWorld(map()));
     const start = world.stats().gold;
     expect(world.dispatch({ type: 'place', cell: 160, tower: 'long' })).toBe('ok');
     expect(world.stats().gold).toBe(start - ECONOMY.towerCost);
     expect(world.dispatch({ type: 'upgrade', cell: 160, track: 'damage' })).toBe('ok');
     expect(world.dispatch({ type: 'remove', cell: 160 })).toBe('ok');
-    expect(world.stats().gold).toBe(start - upgradeCost(0));
+    expect(world.stats().gold).toBe(start - ECONOMY.towerCost - upgradeCost(0) + TOWER_REFUND);
   });
 });
 
 describe('structure limits', () => {
   it('caps walls and towers separately, and frees a slot when one is removed', () => {
-    const world = rich(new MazeWorld(map()));
-    for (let i = 0; i < LIMITS.walls; i++) expect(world.dispatch({ type: 'place', cell: 160 + i })).toBe('ok');
-    expect(world.preview('place', 180)).toBe('limit');
-    expect(world.dispatch({ type: 'place', cell: 180 })).toBe('limit');
-    for (let i = 0; i < LIMITS.towers; i++) expect(world.dispatch({ type: 'place', cell: 100 + i, tower: 'dual' })).toBe('ok');
-    expect(world.dispatch({ type: 'place', cell: 110, tower: 'long' })).toBe('limit');
+    // Towers on row 1 and walls on row 2, on a map long enough for both limits.
+    const length = 20 + Math.max(LIMITS.walls, LIMITS.towers);
+    const world = rich(new MazeWorld(map(length)));
+    const [firstTower, firstWall] = [length, 2 * length];
+    const [nextTower, nextWall] = [firstTower + LIMITS.towers, firstWall + LIMITS.walls];
+    for (let cell = firstWall; cell < nextWall; cell++) expect(world.dispatch({ type: 'place', cell })).toBe('ok');
+    expect(world.preview('place', nextWall)).toBe('limit');
+    expect(world.dispatch({ type: 'place', cell: nextWall })).toBe('limit');
+    for (let cell = firstTower; cell < nextTower; cell++) expect(world.dispatch({ type: 'place', cell, tower: 'dual' })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: nextTower, tower: 'long' })).toBe('limit');
     expect(world.structureCounts).toEqual({ walls: LIMITS.walls, towers: LIMITS.towers });
 
     // Moving never counts against the limit.
-    expect(world.dispatch({ type: 'move', from: 160, to: 180 })).toBe('ok');
-    expect(world.dispatch({ type: 'move', from: 100, to: 110 })).toBe('ok');
+    expect(world.dispatch({ type: 'move', from: firstWall, to: nextWall })).toBe('ok');
+    expect(world.dispatch({ type: 'move', from: firstTower, to: nextTower })).toBe('ok');
     expect(world.structureCounts).toEqual({ walls: LIMITS.walls, towers: LIMITS.towers });
 
-    expect(world.dispatch({ type: 'remove', cell: 110 })).toBe('ok');
-    expect(world.dispatch({ type: 'place', cell: 110, tower: 'long' })).toBe('ok');
-    expect(world.dispatch({ type: 'remove', cell: 180 })).toBe('ok');
-    expect(world.dispatch({ type: 'place', cell: 181 })).toBe('ok');
+    expect(world.dispatch({ type: 'remove', cell: nextTower })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: nextTower, tower: 'long' })).toBe('ok');
+    expect(world.dispatch({ type: 'remove', cell: nextWall })).toBe('ok');
+    expect(world.dispatch({ type: 'place', cell: nextWall + 1 })).toBe('ok');
   });
 });
 
@@ -96,7 +104,11 @@ describe('upgrades', () => {
   it('grows the cost exponentially per track, with independent tracks and no cap', () => {
     const costs = [0, 1, 2, 3, 4].map(upgradeCost);
     costs.forEach((cost, level) => expect(cost).toBe(Math.ceil(UPGRADES.baseCost * UPGRADES.costGrowth ** level)));
-    if (UPGRADES.costGrowth > 1) costs.slice(1).forEach((cost, k) => expect(cost).toBeGreaterThan(costs[k]));
+    if (UPGRADES.costGrowth > 1) {
+      // Rounded up, a price that grows slowly may hold for a level, but never drops.
+      costs.slice(1).forEach((cost, k) => expect(cost).toBeGreaterThanOrEqual(costs[k]));
+      expect(costs.at(-1)).toBeGreaterThan(costs[0]);
+    }
     const levels = 12;
     const world = new MazeWorld(map());
     // Exactly enough for the tower, twelve damage levels and one speed level.
@@ -114,6 +126,8 @@ describe('upgrades', () => {
   });
 
   it('applies to the effective stats used in combat', () => {
+    // A tower that never reloads is a slip in the config, not a balance choice.
+    for (const tower of Object.values(TOWERS)) expect(tower.shotsPerSecond).toBeGreaterThan(0);
     const levels = { damage: 2, speed: 3 };
     const stats = towerStats(TOWERS.dual, levels);
     expect(stats).toEqual({
@@ -128,7 +142,7 @@ describe('upgrades', () => {
     }
 
     // One speed level shortens the reload of a real long tower to the upgraded rate, rounded up to whole ticks.
-    const world = rich(new MazeWorld(map()));
+    const world = rich(new MazeWorld(map(), [{ groups: [{ species: PLAIN, count: 1, startTick: 0, intervalTicks: 0 }] }]));
     world.dispatch({ type: 'place', cell: 81, tower: 'long' });
     world.dispatch({ type: 'upgrade', cell: 81, track: 'speed' });
     world.dispatch({ type: 'start-wave' });
