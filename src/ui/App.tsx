@@ -9,6 +9,7 @@ import { replayRun, saveRun } from '../game/save';
 import type { SavedRun } from '../game/save';
 import { MazeWorld } from '../game/world';
 import type { EditResult, RunStats, StructureView } from '../game/world';
+import { CellNote } from './CellNote';
 import { signed } from './i18n/format';
 import type { Texts } from './i18n/fr';
 import { LocaleSwitch, useTexts } from './i18n/LocaleProvider';
@@ -20,6 +21,10 @@ import { announcedMonsters, MonsterIcon, WaveAnnouncement, WaveDescription } fro
 import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from '../rendering/structureSprites';
 import { devStart } from './devStart';
 import { forgetRun, readRun, writeRun } from './savedRuns';
+import { forgetSeen, markSeen, seenLessons } from './seen';
+import type { Lesson } from './seen';
+import { dueTip } from './tips';
+import { Tutorial } from './Tutorial';
 import type { BuildTool, CombatSpeed } from '../rendering/mazeScene';
 
 function TerrainIcon({ type }: { type: 'wall' | 'ruin' }) {
@@ -47,6 +52,15 @@ interface Status {
 
 const DEFAULT_STATUS: Status = { text: (t) => t.defaultHint, invalid: false };
 
+/** What a click just did, said on its cell. The status line says it in full, further from the eyes. */
+interface EditNote {
+  readonly cell: number;
+  readonly tone: 'good' | 'warn' | 'bad';
+  readonly text: (t: Texts) => string;
+  /** The answer is in the construction panel, which then draws the eye. */
+  readonly needsTool?: boolean;
+}
+
 /** Waves cleared on the palier being played; every palier plays all of WAVES. */
 function tierCompleted(stats: RunStats): number {
   return stats.completed - (stats.tier - 1) * WAVES.length;
@@ -59,6 +73,13 @@ function currentWave({ phase, wave }: Pick<RunStats, 'phase' | 'wave'>): number 
 
 function editFeedback(t: Texts, result: Exclude<EditResult, 'ok'>, { wallLimit, towerLimit }: { wallLimit: number; towerLimit: number }): string {
   return result === 'limit' ? t.limitReached(wallLimit, towerLimit) : t.editFeedback[result];
+}
+
+/** A refusal always gets a word on its cell, an accepted edit only when it changes the route. */
+function editNote(cell: number, result: EditResult, change: number, limits: { wallLimit: number; towerLimit: number }): EditNote | undefined {
+  if (result === 'ok') return change === 0 ? undefined : { cell, tone: change > 0 ? 'good' : 'warn', text: (t) => t.cellRouteChange(change) };
+  const brief = (t: Texts): Partial<Record<EditResult, string>> => t.refusedCell;
+  return { cell, tone: 'bad', text: (t) => brief(t)[result] ?? editFeedback(t, result, limits) };
 }
 
 type ConstructionTool = Exclude<BuildTool, 'break-rock' | 'move'>;
@@ -87,19 +108,47 @@ function urlStart() {
   return devStart(new URL(window.location.href).searchParams, WAVES.length);
 }
 
+/** In the URL, plays the tutorial again and forgets the tips already seen, as on a first visit. */
+const TUTORIAL_PARAM = 'tuto';
+
 export function App() {
   const [session, setSession] = useState(initialSession);
+  const [tutorial, setTutorial] = useState(() => new URL(window.location.href).searchParams.has(TUTORIAL_PARAM) || !seenLessons().has('tutorial'));
+
+  // Here rather than in the run's screen, which a replay of the tutorial takes down for a while.
+  useEffect(() => {
+    const leave = () => telemetry?.pageLeft();
+    window.addEventListener('pagehide', leave);
+    return () => window.removeEventListener('pagehide', leave);
+  }, []);
 
   function generate(seed: string) {
     window.history.replaceState(null, '', seedLink(seed));
     setSession((previous) => ({ seed, serial: previous.serial + 1 }));
   }
 
-  function resume(world: MazeWorld) {
+  function resume(world?: MazeWorld) {
     setSession((previous) => ({ ...previous, serial: previous.serial + 1, resumed: world }));
   }
 
-  return <Workbench key={session.serial} seed={session.seed} resumed={session.resumed} onGenerate={generate} onResume={resume} />;
+  function leaveTutorial() {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has(TUTORIAL_PARAM)) {
+      forgetSeen();
+      // Off the address: it now names the map on screen, ready to be shared.
+      url.searchParams.delete(TUTORIAL_PARAM);
+      window.history.replaceState(null, '', url);
+    }
+    markSeen('tutorial');
+    setTutorial(false);
+  }
+
+  if (tutorial) return <Tutorial onLeave={leaveTutorial} />;
+  return <Workbench key={session.serial} seed={session.seed} resumed={session.resumed} onGenerate={generate} onResume={resume}
+    onTutorial={(world) => {
+      resume(world);
+      setTutorial(true);
+    }} />;
 }
 
 interface WorkbenchProps {
@@ -107,9 +156,11 @@ interface WorkbenchProps {
   resumed?: MazeWorld;
   onGenerate: (seed: string) => void;
   onResume: (world: MazeWorld) => void;
+  /** Leaves for the tutorial, with the run to come back to once something was played. */
+  onTutorial: (world?: MazeWorld) => void;
 }
 
-function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
+function Workbench({ seed, resumed, onGenerate, onResume, onTutorial }: WorkbenchProps) {
   const t = useTexts();
   const [world] = useState(() => resumed ?? new MazeWorld(generateMap(seed), WAVES, urlStart()));
   // The run left on this seed, until the player resumes it or starts over: nothing can be built meanwhile.
@@ -129,6 +180,8 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
     : !resumed ? DEFAULT_STATUS
     : stats.phase === 'wave' ? { text: (t) => t.savedRun.resumedPaused, invalid: false, launch: true }
     : { text: (t) => t.savedRun.resumed, invalid: false });
+  const [note, setNote] = useState<EditNote & { readonly serial: number }>();
+  const [seen, setSeen] = useState(seenLessons);
   const baseDistance = world.naturalDistance;
   const distance = world.navigation.distance;
   const { map } = world;
@@ -138,9 +191,12 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
   const ended = tierCleared || stats.phase === 'defeat';
   const nextWave = WAVES[stats.wave];
   const announced = stats.phase === 'preparation' && announcedMonsters(stats.wave).length > 0;
-  const tool: BuildTool = moving ? 'move' : toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : 'select';
+  // Nothing can be built during a wave: every click then inspects, and the tool comes back with the preparation.
+  const tool: BuildTool = locked ? 'select' : moving ? 'move' : toolTab === 'construction' ? constructionTool : rockToolSelected ? 'break-rock' : 'select';
   const inspected = selected === null ? undefined : world.structureAt(selected);
   const counts = world.structureCounts;
+  const nothingBuilt = counts.walls + counts.towers === 0;
+  const tip = saved ? undefined : dueTip(world, seen);
   const publishStats = useCallback((next: RunStats) => {
     telemetry?.observe(world);
     setStats(next);
@@ -152,11 +208,6 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
   }, [world, saved]);
   useEffect(() => telemetry?.setPaused(paused), [paused]);
   useEffect(() => telemetry?.setSpeed(speed), [speed]);
-  useEffect(() => {
-    const leave = () => telemetry?.pageLeft();
-    window.addEventListener('pagehide', leave);
-    return () => window.removeEventListener('pagehide', leave);
-  }, []);
 
   // Saved after every accepted command and wave, then wherever a wave stands when the page goes away.
   // Until something is played, the previous save stays. A defeat ends the run, and its save with it.
@@ -196,6 +247,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
     const change = world.navigation.distance - before;
     setStats(world.stats());
     setMoving(false);
+    setNote(undefined);
     setSelected((cell) => cell !== null && world.structureAt(cell) ? cell : null);
     setStatus({
       text: (t) => change === 0 ? t.undone : `${t.undone} ${t.routeChange(change)}`,
@@ -215,6 +267,30 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [undo]);
+
+  /** Followed, or shown for long enough: this will not be explained again. */
+  function learn(lesson: Lesson) {
+    if (seen.has(lesson)) return;
+    markSeen(lesson);
+    setSeen(new Set(seen).add(lesson));
+  }
+
+  function say(next: EditNote | undefined) {
+    setNote((previous) => next && { ...next, serial: (previous?.serial ?? 0) + 1 });
+  }
+
+  function inspect(cell: number | null) {
+    setSelected(cell);
+    setMoving(false);
+    if (cell !== null && world.towerAt(cell)) learn('upgrade');
+  }
+
+  /** The run waits, saved and frozen as it is, until the player comes back to it. */
+  function openTutorial() {
+    save();
+    telemetry?.setPaused(true);
+    onTutorial(played > 0 ? world : undefined);
+  }
 
   /** The run stays saved on its seed, up to this very moment. */
   function leaveFor(next: string) {
@@ -258,6 +334,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
   }
 
   function selectToolTab(tab: ToolTab) {
+    if (tab === 'shop') learn('shop');
     setToolTab(tab);
     setRockToolSelected(false);
     setMoving(false);
@@ -301,8 +378,17 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
   }
 
   function edit(mode: BuildTool, cell: number) {
-    if (mode === 'select') {
-      setSelected(world.structureAt(cell) ? cell : null);
+    // Clicking a tower opens it, even with something else to build in hand.
+    const building = mode !== 'move' && mode !== 'remove' && mode !== 'break-rock';
+    if (mode === 'select' || (building && world.towerAt(cell))) {
+      // The tutorial hands over the tower, the game does not: until something is built, say what to take first.
+      if (!locked && nothingBuilt && !world.structureAt(cell)) {
+        say({ cell, tone: 'warn', text: (t) => t.takeToolFirst, needsTool: true });
+        setStatus({ text: (t) => t.takeToolFirst, invalid: false });
+        // On a phone the towers start below the screen: bring the first one up, the board staying above it.
+        document.querySelector('.tower-option')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+      inspect(world.structureAt(cell) ? cell : null);
       return;
     }
     const before = world.navigation.distance;
@@ -341,6 +427,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
         : editFeedback(t, result, stats),
       invalid: result !== 'ok',
     });
+    say(editNote(cell, result, change, stats));
   }
 
   function buy(item: ShopItem) {
@@ -383,6 +470,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
     // Consent may have created the telemetry after the speed was chosen.
     telemetry?.setSpeed(speed);
     telemetry?.waveLaunched(world);
+    if (tip) learn(tip.id);
     setStats(world.stats());
     setMoving(false);
     setPaused(false);
@@ -398,6 +486,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
     world.dispatch({ type: 'restart-waves' });
     if (!world.customStart) forgetRun(seed);
     setStats(world.stats());
+    setNote(undefined);
     setSelected(null);
     setMoving(false);
     setPaused(false);
@@ -421,6 +510,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
           <button className="secondary generate" type="submit" disabled={waveInProgress}>{t.generate}</button>
         </form>
         <LocaleSwitch />
+        <button type="button" className="icon-btn help" onClick={openTutorial} title={t.tutorial.replay} aria-label={t.tutorial.replay}>?</button>
       </header>
 
       <main className="workbench" style={{ '--map-ratio': map.width / map.height } as CSSProperties}>
@@ -440,7 +530,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
           </div>
           <div className="wave-controls">
             <StatsDialog world={world} wave={stats.wave} waveInProgress={waveInProgress}
-              onSelect={(cell) => { setSelected(cell); setMoving(false); }} />
+              onSelect={inspect} />
             <WaveMenu stats={stats} waveInProgress={waveInProgress} />
             <div className="speed-controls" role="group" aria-label={t.combatSpeed}>
               {SPEEDS.map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => setSpeed(value)}>×{value}</button>)}
@@ -458,6 +548,13 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
         <p className="sr-only" id="grid-instructions">{t.gridInstructions}</p>
         <div className="board-stage">
           <MazeBoard speed={speed} locked={locked} world={world} tool={tool} selected={inspected ? selected : null} showRoute={showRoute} paused={paused} onEdit={edit} onStats={publishStats} />
+          {note && <div aria-hidden="true">
+            <CellNote key={note.serial} grid={map} cell={note.cell} tone={note.tone} onFaded={() => setNote(undefined)}>{note.text(t)}</CellNote>
+          </div>}
+          {tip?.id === 'upgrade' && <CellNote grid={map} cell={tip.cell} tone="tip">
+            <span role="status">{t.tips.upgrade(waveReward(stats.tier))}</span>
+            <CloseTip onClose={() => learn('upgrade')} />
+          </CellNote>}
           {selectedPoint && !moving && <Inspector world={world} structure={inspected} cell={selected} locked={locked} moving={moving} wave={stats.wave} waveInProgress={waveInProgress}
             anchor={{ x: selectedPoint.x, y: selectedPoint.y, width: map.width, height: map.height }}
             onClose={() => { setSelected(null); setMoving(false); }}
@@ -529,6 +626,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
             <div className="action-tabs" role="tablist" aria-label={t.mazeTools} onKeyDown={handleToolTabKey}>
               {TOOL_TABS.map((id) => (
                 <button key={id} id={`${id}-tab`} type="button" role="tab" tabIndex={toolTab === id ? 0 : -1}
+                  className={tip?.id === id ? 'is-suggested' : undefined}
                   aria-selected={toolTab === id} aria-controls={`${id}-panel`} onClick={() => selectToolTab(id)}>
                   {t.toolTabs[id]}
                 </button>
@@ -536,16 +634,20 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
             </div>
             <output className="gold-balance" aria-label={t.goldAvailable}><Icon name="coin" />{stats.gold}</output>
           </div>
-          <p className="panel-hint" role="status">{saved ? t.buildHints.savedRun : locked ? tierCleared ? t.buildHints.tierCleared : ended ? t.buildHints.ended : t.buildHints.wave : t.buildHints.preparation}</p>
-          <div id="construction-panel" role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
+          {tip?.id === 'shop' ? <div className="shop-tip">
+            <span role="status">{t.tips.shop(SHOP.wallPack.walls)}</span>
+            <CloseTip onClose={() => learn('shop')} />
+          </div>
+          : <p className="panel-hint" role="status">{saved ? t.buildHints.savedRun : locked ? tierCleared ? t.buildHints.tierCleared : ended ? t.buildHints.ended : t.buildHints.wave : t.buildHints.preparation}</p>}
+          <div id="construction-panel" className={note?.needsTool ? 'is-suggested' : undefined} role="tabpanel" aria-labelledby="construction-tab" hidden={toolTab !== 'construction'}>
             <div className="tool-picker" role="group" aria-label={t.constructionTool}>
-              <button type="button" className="select-tool" aria-pressed={constructionTool === 'select' && !moving} onClick={() => chooseConstructionTool('select')}>
+              <button type="button" className="select-tool" aria-pressed={tool === 'select'} onClick={() => chooseConstructionTool('select')}>
                 <Icon name="cursor" /> {t.selection} <kbd>{t.escapeKey}</kbd>
               </button>
-              <button type="button" disabled={locked} aria-pressed={constructionTool === 'place'} onClick={() => chooseConstructionTool('place')}>
+              <button type="button" disabled={locked} aria-pressed={tool === 'place'} onClick={() => chooseConstructionTool('place')}>
                 <TerrainIcon type="wall" /> {t.wall} <span className="build-cost">{t.gold(ECONOMY.wallCost)}</span>
               </button>
-              <button type="button" disabled={locked} aria-pressed={constructionTool === 'remove'} onClick={() => chooseConstructionTool('remove')}><Icon name="remove" size={16} /> {t.remove}</button>
+              <button type="button" disabled={locked} aria-pressed={tool === 'remove'} onClick={() => chooseConstructionTool('remove')}><Icon name="remove" size={16} /> {t.remove}</button>
             </div>
             <p className="structure-counts">
               <span className={counts.walls >= stats.wallLimit ? 'full' : undefined}>{t.walls} <b>{counts.walls} / {stats.wallLimit}</b></span>
@@ -555,7 +657,7 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
               {TOWER_KINDS.map((kind) => {
                 const tower = TOWERS[kind];
                 return (
-                  <button className={`tower-option tower-${kind}`} key={kind} type="button" disabled={locked} aria-pressed={constructionTool === kind}
+                  <button className={`tower-option tower-${kind}`} key={kind} type="button" disabled={locked} aria-pressed={tool === kind}
                     onClick={() => chooseConstructionTool(kind)}>
                     <TowerIcon kind={kind} />
                     <span className="tower-copy">
@@ -624,6 +726,15 @@ function Workbench({ seed, resumed, onGenerate, onResume }: WorkbenchProps) {
       </div>
       </main>
     </div>
+  );
+}
+
+function CloseTip({ onClose }: { onClose: () => void }) {
+  const t = useTexts();
+  return (
+    <button type="button" className="inspector-close" onClick={onClose} aria-label={t.tips.close} title={t.tips.close}>
+      <Icon name="close" size={12} />
+    </button>
   );
 }
 

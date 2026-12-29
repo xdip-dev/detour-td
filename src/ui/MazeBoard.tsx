@@ -15,9 +15,11 @@ interface Props {
   speed: CombatSpeed;
   onEdit: (tool: BuildTool, cell: number) => void;
   onStats: (stats: RunStats) => void;
+  /** Must not change between renders: a new one mounts the board again. */
+  onReady?: () => void;
 }
 
-export function MazeBoard({ world, tool, selected, showRoute, paused, locked, speed, onEdit, onStats }: Props) {
+export function MazeBoard({ world, tool, selected, showRoute, paused, locked, speed, onEdit, onStats, onReady }: Props) {
   const t = useTexts();
   const parent = useRef<HTMLDivElement>(null);
   const controls = useRef<BoardControls>({ hover: null, selected, tool, showRoute, paused, speed });
@@ -33,7 +35,7 @@ export function MazeBoard({ world, tool, selected, showRoute, paused, locked, sp
     let disposed = false;
     const game = import('../rendering/mazeScene').then(({ mountMaze }) => {
       if (disposed || !parent.current) return;
-      const mounted = mountMaze(parent.current, world, () => controls.current, onStats);
+      const mounted = mountMaze(parent.current, world, () => controls.current, onStats, onReady);
       setLoading('ready');
       return mounted;
     }).catch(() => {
@@ -43,7 +45,7 @@ export function MazeBoard({ world, tool, selected, showRoute, paused, locked, sp
       disposed = true;
       void game.then((mounted) => mounted?.destroy(true));
     };
-  }, [world, onStats]);
+  }, [world, onStats, onReady]);
 
   function pointToCell(event: MouseEvent<HTMLDivElement>): number | null {
     const rect = event.currentTarget.getBoundingClientRect();

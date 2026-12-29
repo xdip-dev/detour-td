@@ -61,6 +61,8 @@ export function mountMaze(
   world: MazeWorld,
   controls: () => BoardControls,
   onStats: (stats: RunStats) => void,
+  /** Called once the images are loaded, right before the board first shows. */
+  onReady?: () => void,
 ): Phaser.Game {
   const { map } = world;
   const points = itinerary(map);
@@ -122,6 +124,7 @@ export function mountMaze(
       this.actors = this.add.graphics();
       this.combat = this.add.graphics();
       this.outline = this.add.graphics();
+      onReady?.();
     }
 
     private drawMarkers(): void {

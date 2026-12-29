@@ -286,3 +286,19 @@ const GAME_WAVES: readonly Wave[] = [
 // MODE rather than DEV, which is also true under Vitest.
 export const WAVES: readonly Wave[] =
   import.meta.env.MODE === 'development' && DEV_WAVES.length > 0 ? DEV_WAVES : GAME_WAVES;
+
+// The tutorial: one monster on a map of its own, against one tower and one wall. Alone, the tower
+// earns no life; a wall on the route sends the monster around the tower, which then kills it twice
+// before it exits: +2 −1 = +1 life. The cells offered for the wall follow from the rules (see
+// tutorial.ts), and tests/tutorial.test.ts plays the lesson: if a change of balance or of map
+// generation breaks it, pick others here.
+export const TUTORIAL: {
+  readonly seed: string;
+  /** Column and row, from 0. */
+  readonly tower: { readonly kind: TowerKind; readonly x: number; readonly y: number };
+  readonly wave: Wave;
+} = {
+  seed: 'TUTO-1127644',
+  tower: { kind: 'long', x: 11, y: 9 },
+  wave: { groups: [{ species: 'standard', count: 1, startTick: 0, intervalTicks: 0 }] },
+};

@@ -659,3 +659,161 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .privacy-banner { display: grid; gap: 12px; padding: 14px; }
   .privacy-banner img { display: none; }
 }
+
+/* A few words on the cell they are about. The note slides along its own width, so it never leaves the board. */
+.cell-note {
+  --tone: var(--teal);
+  position: absolute;
+  z-index: 42;
+  left: var(--across);
+  translate: calc(var(--across) * -1) 0;
+  width: max-content;
+  max-width: min(92%, 320px);
+  margin-block: 9px;
+  padding: 5px 9px;
+  background: var(--tone);
+  box-shadow: 0 0 0 2px var(--ink), 0 4px var(--ink);
+  color: var(--ink);
+  font-size: .82rem;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: pre-line;
+  text-wrap: balance;
+  pointer-events: none;
+}
+.cell-note::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: clamp(9px, var(--across), 100% - 9px);
+  translate: -50% 0;
+  border: 7px solid transparent;
+  border-top-color: var(--tone);
+  border-bottom: 0;
+}
+.cell-note.is-below::after { top: auto; bottom: 100%; border: 7px solid transparent; border-bottom-color: var(--tone); border-top: 0; }
+.cell-note.warn { --tone: var(--amber); }
+.cell-note.bad { --tone: var(--danger); }
+.cell-note.is-fading { animation: note-out 2.6s ease-in forwards; }
+@keyframes note-out { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Tips of the first run: on a tower to click, or above the Shop they are about. */
+.cell-note.tip, .shop-tip { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; background: var(--paper); color: var(--chalk); }
+.cell-note.tip { --tone: var(--amber); z-index: 39; box-shadow: 0 0 0 2px var(--amber), 0 0 0 4px var(--ink), 0 6px 18px #080718bd; }
+.cell-note.tip::after { margin-block: 1px; }
+.cell-note.tip button { pointer-events: auto; }
+.shop-tip { margin-bottom: 8px; background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-line), inset 3px 0 var(--amber); font-size: .8rem; font-weight: 700; line-height: 1.3; }
+.shop-tip > span { flex: 1; }
+.action-tabs button.is-suggested { color: var(--amber); border-color: var(--amber); animation: suggest 1s ease-in-out infinite alternate; }
+/* What to take first: the wall and the towers, while the note on the board says so. */
+.is-suggested .tower-option, .is-suggested .tool-picker button:nth-child(2) { border-color: var(--amber); animation: suggest .45s ease-in-out infinite alternate; }
+@keyframes suggest { from { background: var(--amber-bg); } to { background: #6a4a3f; } }
+
+/* Tutorial: the board alone, as large as the window allows, and one sentence at a time. */
+.tutorial-exit { display: flex; align-items: center; gap: 8px; }
+.tutorial-exit .secondary { min-height: 40px; padding: 0 16px; }
+.tutorial-main {
+  --board-width: min(100vw - 2 * var(--gutter), (100dvh - var(--top-bar) - 96px) * var(--map-ratio));
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 12px var(--gutter) 20px;
+}
+.tutorial-hud { width: var(--board-width); display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-weight: 700; }
+.tutorial-hud .lives { gap: 6px; }
+.tutorial-hud .lives b { font-size: 1.4rem; }
+.tutorial-hud .is-gained b { color: var(--teal); animation: bump .5s ease-out; }
+.tutorial-hud .is-lost b { color: var(--danger); animation: bump .5s ease-out; }
+@keyframes bump { 30% { transform: scale(1.7); } }
+.tutorial-progress { display: flex; gap: 5px; }
+.tutorial-progress i { width: 22px; height: 6px; background: var(--border-strong); box-shadow: 0 2px var(--ink); }
+.tutorial-progress i.is-reached { background: var(--amber); }
+.tutorial-stage { position: relative; width: var(--board-width); container-type: inline-size; }
+.tutorial .board-stage { min-width: 0; }
+.tutorial .maze-canvas { cursor: default; }
+/* The bottom left corner of this map: no route goes through it, with or without the wall, and no
+   note of the lesson opens over it. */
+.tutorial-caption {
+  position: absolute;
+  z-index: 20;
+  top: 62%;
+  left: 1.8%;
+  width: 30%;
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  background: var(--paper);
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--amber);
+  box-shadow: var(--frame);
+  color: var(--chalk);
+  font-size: clamp(.95rem, 2.3cqw, 1.5rem);
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: pre-line;
+  text-wrap: balance;
+}
+.tutorial-caption.is-empty { visibility: hidden; }
+.tutorial-caption p span { display: block; animation: pop-in 160ms ease-out; }
+.tutorial-caption .primary { font-size: 1rem; min-height: 44px; }
+
+.cell-target {
+  position: absolute;
+  z-index: 10;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--amber);
+  background: #ffcd6055;
+  touch-action: manipulation;
+  animation: target 700ms ease-in-out infinite alternate;
+}
+/* A finger is wider than a cell. */
+.cell-target::before { content: ""; position: absolute; inset: -10px; }
+.cell-target img { width: 100%; height: 100%; opacity: .6; image-rendering: pixelated; }
+.cell-target:hover, .cell-target:focus-visible { z-index: 11; background: #ffcd6099; }
+.cell-target:hover img { opacity: 1; }
+/* The walls offered stand in a column: the extra room goes on its sides, never over the next cell. */
+.cell-target.is-wall::before { inset: 0 -10px; }
+.cell-target.is-blocked::before { inset: 0; }
+.cell-target.is-wall:not(:hover, :focus-visible) img { visibility: hidden; }
+.cell-target.is-blocked { border-color: var(--danger); background: #ff808833; color: var(--danger); animation: none; }
+.cell-target.is-blocked svg { width: 60%; height: 60%; }
+@keyframes target { from { box-shadow: 0 0 0 0 #ffcd6000; } to { box-shadow: 0 0 0 5px #ffcd6066; } }
+
+.tutorial-range { position: absolute; z-index: 5; aspect-ratio: 1; translate: -50% -50%; border: 2px dashed #c9b3ff99; border-radius: 50%; background: #c9b3ff1a; pointer-events: none; }
+.tutorial-old-route { position: absolute; z-index: 6; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tutorial-old-route path { fill: none; stroke: var(--dim); stroke-width: .14; stroke-dasharray: .3 .4; stroke-dashoffset: -.15; }
+.tutorial-scout, .tutorial-beacon { position: absolute; pointer-events: none; }
+.tutorial-scout { z-index: 8; }
+.tutorial-scout .monster-icon { display: block; width: 100%; height: 100%; scale: 1.25; animation: scout-walk 400ms steps(8, jump-none) infinite; }
+@keyframes scout-walk { from { background-position-x: 0%; } to { background-position-x: 100%; } }
+.tutorial-beacon { z-index: 7; border: 2px solid var(--teal); box-shadow: 0 0 0 2px var(--ink), 0 0 14px 5px #86ffdcaa; animation: beacon 420ms ease-out; }
+@keyframes beacon { from { transform: scale(2.6); opacity: 0; } }
+.tutorial-goal { z-index: 45; width: min(420px, calc(100% - 32px)); gap: 18px; text-align: center; }
+.tutorial-balance { margin: 0; font-size: clamp(1.4rem, 9cqw, 2.1rem); font-weight: 800; white-space: nowrap; }
+.tutorial-balance .is-gain { color: var(--teal); }
+.tutorial-balance .is-loss { color: var(--danger); }
+.tutorial-goal h2 { display: block; font-size: clamp(1.1rem, 5cqw, 1.35rem); line-height: 1.25; letter-spacing: -.01em; }
+.tutorial-goal h2 span { display: block; text-wrap: balance; }
+.tutorial-goal .primary { min-height: 48px; font-size: 1.05rem; }
+
+/* Too little room over the board: the sentence goes beside it on a low window, under it on a narrow one. */
+@media (max-height: 480px), (max-width: 620px), (max-height: 600px) and (min-aspect-ratio: 8/5) {
+  .tutorial-caption { position: static; width: auto; font-size: 1.15rem; }
+}
+@media (max-height: 480px) and (min-width: 621px), (max-height: 600px) and (min-width: 621px) and (min-aspect-ratio: 8/5) {
+  .tutorial-stage { width: 100%; display: flex; justify-content: center; align-items: flex-start; gap: 22px; }
+  .tutorial-caption { order: 1; flex: 0 1 260px; }
+  .tutorial-hud { width: min(100%, var(--board-width) + 282px); }
+}
+@media (max-width: 620px) {
+  .tutorial-main { justify-content: flex-start; }
+  .tutorial-stage { display: flex; flex-direction: column; gap: 20px; }
+  .tutorial-caption { order: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cell-target, .action-tabs button.is-suggested, .is-suggested .tower-option, .is-suggested .tool-picker button, .tutorial-caption p span, .tutorial-hud b { animation: none; }
+}

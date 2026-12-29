@@ -107,6 +107,18 @@ export const fr = {
     'no-tower': 'Seules les tours peuvent être améliorées.',
     'sold-out': 'Article déjà acheté.',
   } as Record<Exclude<EditResult, 'ok' | 'limit'>, string>,
+  /** What a click on the board can be refused for, in a few words shown on the cell itself. */
+  refusedCell: {
+    terrain: 'Il y a une ruine ici.',
+    'no-rock': 'Pas de ruine ici.',
+    waypoint: 'Cette case doit rester libre.',
+    occupied: 'Case déjà occupée.',
+    empty: 'Rien à retirer ici.',
+    route: 'Impossible : il doit rester un chemin.',
+    gold: 'Pas assez d’or.',
+    limit: 'Limite atteinte.',
+  },
+  takeToolFirst: 'Choisissez d’abord une tour ou un mur.',
   limitReached: (walls: number, towers: number) => `Limite atteinte : ${walls} murs et ${towers} tours au maximum. Déplacez ou retirez une construction, ou augmentez la limite dans le Shop.`,
   seedMissing: 'Saisissez une seed ou tirez-en une au hasard.',
   linkCopied: 'Lien de cette carte copié.',
@@ -124,6 +136,7 @@ export const fr = {
   },
   undone: 'Dernière action annulée.',
   routeChange: (change: number) => `Trajet : ${signed(change)} cases.`,
+  cellRouteChange: (change: number) => `${signed(change)} cases`,
   slotBought: (limit: number) => `Emplacement acheté : ${limit} tours au maximum.`,
   packBought: (limit: number) => `Pack acheté : ${limit} murs au maximum.`,
   routeWearBought: (share: number) => `Usure achetée : −${percent(share)} de PV sur ce trajet.`,
@@ -134,6 +147,32 @@ export const fr = {
   afterTier: (tier: number) => `Palier ${tier} terminé : continuez au palier ${tier + 1} ou rejouez la même seed.`,
   afterRun: 'Partie terminée. Consultez votre bilan ou rejouez la même seed.',
   afterWave: 'Réorganisez votre défense avant de lancer la suivante.',
+
+  // Tutorial: at most eight or nine words at a time, one sentence per line
+  tutorial: {
+    label: 'Tutoriel',
+    replay: 'Revoir le tutoriel',
+    skip: 'Passer',
+    progress: (step: number, steps: number) => `Étape ${step} sur ${steps}`,
+    watch: (checkpoints: readonly number[]) => `Les monstres passent par ${checkpoints.join(',\u00a0')}, puis sortent.`,
+    placeTower: 'Posez une tour ici.',
+    placeWall: 'Posez un mur sur leur trajet.',
+    elsewhere: (cells: number): string => cells === 1 ? 'Sur la case jaune.' : 'Sur une case jaune.',
+    detour: 'Ils font le tour.\nTout bloquer est impossible.',
+    launch: 'Lancer',
+    killed: (lives: number, times: number) => times === 1 ? `Tué : +${plural(lives, 'vie')}.\nIl revient plus fort.` : `Encore tué : +${plural(lives, 'vie')}.`,
+    escaped: (lives: number) => `Sorti : −${plural(lives, 'vie')}.\nÀ\u00a00, c’est perdu.`,
+    livesChange: (change: number) => `${signed(change)} ${Math.abs(change) > 1 ? 'vies' : 'vie'}`,
+    goal: 'Tuez-en au moins autant qu’il en arrive,\navant qu’ils soient tous sortis.',
+    play: 'Jouer',
+  },
+  /** Shown once each, during the first run. */
+  tips: {
+    upgrade: (gold: number) => `+${gold} or.\nCliquez sur une tour pour l’améliorer.`,
+    // Not “plus de murs”, which also reads “no more walls”.
+    shop: (walls: number) => `Shop : ${walls} murs ou 1 tour en plus.`,
+    close: 'Fermer le conseil',
+  },
 
   // Top bar
   mapGeneration: 'Génération de la carte',
