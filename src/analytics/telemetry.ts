@@ -2,7 +2,7 @@ import { SIMULATION, TOWERS } from '../game/config';
 import type { TowerKind, UpgradeTrack } from '../game/config';
 import type { MazeWorld } from '../game/world';
 import { SCHEMA_VERSION } from './events';
-import type { AnalyticsEvent, AnalyticsSink, DefenseState, Environment, GameContext, GameEventName, GameEvents, GameReport, PreviousResult } from './events';
+import type { AnalyticsEvent, AnalyticsSink, DefenseState, Environment, GameContext, GameEventName, GameEvents, GameReport, PreviousResult, ReportedSpeed } from './events';
 
 const TOWER_KINDS = Object.keys(TOWERS) as TowerKind[];
 const UPGRADE_TRACKS: readonly UpgradeTrack[] = ['damage', 'speed'];
@@ -64,7 +64,7 @@ export class GameTelemetry {
   private prepStartedAt: number;
   private pausedTotal = 0;
   private pausedSince: number | null = null;
-  private speed = 1;
+  private speed: ReportedSpeed = 1;
 
   constructor(private readonly options: TelemetryOptions) {
     this.prepStartedAt = options.now();
@@ -203,7 +203,7 @@ export class GameTelemetry {
     if (phase !== 'defeat') this.emit('game_left', { ...this.report(world), phase });
   }
 
-  setSpeed(speed: number): void {
+  setSpeed(speed: ReportedSpeed): void {
     this.speed = speed;
   }
 

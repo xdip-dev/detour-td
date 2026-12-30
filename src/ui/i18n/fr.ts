@@ -194,6 +194,7 @@ export const fr = {
   hudRemaining: 'restants',
   hudUpcoming: 'à venir',
   combatSpeed: 'Vitesse du combat',
+  instantSpeed: 'Instantané : finir la vague tout de suite',
   resume: 'Reprendre',
   pause: 'Mettre en pause',
   continueTier: (tier: number) => `Continuer au palier ${tier}`,

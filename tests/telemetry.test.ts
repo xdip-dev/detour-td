@@ -355,9 +355,9 @@ describe('game telemetry', () => {
     page.launch();
     expect(page.last('wave_started')).toMatchObject({ damage_level_long: 2, speed_level_long: 1, damage_level_dual: 0,
       rocks_broken: 1, combat_speed: 5, natural_path_length: natural });
-    page.telemetry.setSpeed(10);
+    page.telemetry.setSpeed('instant');
     page.play();
-    expect(page.last('wave_completed')).toMatchObject({ combat_speed: 10 });
+    expect(page.last('wave_completed')).toMatchObject({ combat_speed: 'instant' });
   });
 
   it('reports leaving the page only while a game is under way, without ending it', () => {

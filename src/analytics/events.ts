@@ -48,8 +48,11 @@ export type WaveReport = DefenseState & PerTower<'damage'> & {
   readonly gold_refunded: number;
   readonly prep_ms: number;
   readonly combat_ms: number;
-  readonly combat_speed: number;
+  readonly combat_speed: ReportedSpeed;
 };
+
+/** The multiplier, or `instant` for a wave played out at once. */
+export type ReportedSpeed = number | 'instant';
 
 export interface GameReport {
   /** Over every palier played. */
@@ -71,8 +74,8 @@ export interface Relaunch {
 
 export interface GameEvents {
   readonly game_started: Partial<Relaunch>;
-  /** `combat_speed` is the multiplier at launch; on `wave_completed`, the one in use at the end. */
-  readonly wave_started: DefenseState & { readonly prep_ms: number; readonly combat_speed: number };
+  /** `combat_speed` is the speed at launch; on `wave_completed`, the one in use at the end. */
+  readonly wave_started: DefenseState & { readonly prep_ms: number; readonly combat_speed: ReportedSpeed };
   readonly wave_completed: WaveReport;
   readonly tier_completed: { readonly completed_waves: number; readonly lives: number; readonly gold: number };
   readonly game_over: GameReport;

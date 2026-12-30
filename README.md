@@ -36,8 +36,9 @@ Si le joueur a accepté les statistiques, elle garde aussi l’identifiant de sa
 ## Vérification
 
 ```sh
-npm test        # tests headless de la simulation et de la génération
-npm run build   # TypeScript strict et build de production dans dist/
+npm test           # tests headless de la simulation et de la génération
+npm run test:e2e   # un parcours de joueur dans Chrome, sans fenêtre
+npm run build      # TypeScript strict et build de production dans dist/
 ```
 
 ## Structure

@@ -4,6 +4,7 @@ import { drawShot, SHOT_TICKS } from './shotEffects';
 import { MARKER_SPRITES, RUIN_SPRITES, towerSpriteUrl, WALL_SPRITE } from './structureSprites';
 import { SIMULATION, SPECIES, TOWERS } from '../game/config';
 import type { ArchetypeId, SpeciesId, TowerKind, TowerStats } from '../game/config';
+import { fastForward } from '../game/fastForward';
 import { cellPoint, itinerary } from '../game/grid';
 import type { Point } from '../game/grid';
 import type { CombatOutcome, EditTool, MazeWorld, RunStats, Shot } from '../game/world';
@@ -40,12 +41,15 @@ const EXIT_TICKS = 18;
 const FLASH_TICKS = 6;
 // In real time, unlike the effects counted in ticks: at ×10 those last only a few frames.
 const JUMP_MS = 450;
+// An instant wave too long for one frame goes on over the next ones, so the page never freezes.
+const INSTANT_BUDGET_MS = 30;
 const FLOAT_STYLE = { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold', stroke: '#0b1a2c', strokeThickness: 3 };
 
 /** `select` inspects a structure; `move` picks the destination of the selected one. */
 export type BuildTool = EditTool | TowerKind | 'select' | 'move';
 
-export type CombatSpeed = 1 | 2 | 5 | 10;
+/** A multiplier, or `instant` to play the wave out at once. */
+export type CombatSpeed = 1 | 2 | 5 | 10 | 'instant';
 
 export interface BoardControls {
   readonly hover: number | null;
@@ -165,9 +169,16 @@ export function mountMaze(
         this.combat.clear();
       }
       let stepped = false;
-      if (!settings.paused) {
-        this.clock += Math.min(delta, 100);
-        this.accumulator += Math.min(delta, 100) * settings.speed;
+      if (!settings.paused) this.clock += Math.min(delta, 100);
+      if (!settings.paused && settings.speed === 'instant' && world.stats().phase === 'wave') {
+        // No shots, deaths or jumps: a whole wave of them would pile up on a single frame.
+        const deadline = performance.now() + INSTANT_BUDGET_MS;
+        this.elapsedTicks += fastForward(world, () => performance.now() >= deadline);
+        this.accumulator = 0;
+        stepped = true;
+      } else if (!settings.paused) {
+        // Between waves, `instant` lets the last effects fade at normal speed.
+        this.accumulator += Math.min(delta, 100) * (settings.speed === 'instant' ? 1 : settings.speed);
         while (this.accumulator >= TICK_MS) {
           this.elapsedTicks++;
           const shots = world.step();

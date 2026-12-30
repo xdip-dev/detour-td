@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BLINK, ECONOMY, GAME, LIMITS, SHOP, SIMULATION, SPECIES, TOWERS } from '../src/game/config';
 import type { SpeciesId, Wave } from '../src/game/config';
+import { fastForward } from '../src/game/fastForward';
 import { generateMap } from '../src/game/generation';
 import type { MazeMap } from '../src/game/grid';
 import { respawnHp } from '../src/game/monster';
@@ -258,7 +259,7 @@ describe('route wear: during a wave', () => {
   });
 
   it('gives the same result at every combat speed', () => {
-    const run = (speed: number) => {
+    const run = (speed: number | 'instant') => {
       const world = new MazeWorld(generateMap('LIME-019'), lone(PLAIN));
       for (const cell of world.navigation.routes.flat()) {
         if (world.structureCounts.walls >= 6) break;
@@ -269,12 +270,24 @@ describe('route wear: during a wave', () => {
       buy(world, 'routeWear');
       for (let i = 0; i < 3; i++) {
         world.dispatch({ type: 'start-wave' });
-        while (world.stats().phase === 'wave') for (let n = 0; n < speed; n++) world.step();
+        while (world.stats().phase === 'wave') {
+          // Out of time at once: an instant wave spread over many frames must not differ either.
+          if (speed === 'instant') fastForward(world, () => true);
+          else for (let n = 0; n < speed; n++) world.step();
+        }
       }
       return world.stats();
     };
     const reference = run(1);
     expect(reference.routeDamageTotal).toBeGreaterThan(0);
-    for (const speed of [2, 5, 10]) expect(run(speed)).toEqual(reference);
+    for (const speed of [2, 5, 10, 'instant'] as const) expect(run(speed)).toEqual(reference);
+  });
+
+  it('plays an instant wave out in one go, and nothing outside a wave', () => {
+    const world = new MazeWorld(generateMap('LIME-019'), lone(PLAIN));
+    expect(fastForward(world, () => false)).toBe(0);
+    world.dispatch({ type: 'start-wave' });
+    expect(fastForward(world, () => false)).toBeGreaterThan(0);
+    expect(world.stats()).toMatchObject({ phase: 'preparation', completed: 1, active: 0, waiting: 0 });
   });
 });

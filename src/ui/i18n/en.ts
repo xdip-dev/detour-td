@@ -178,6 +178,7 @@ export const en: Texts = {
   hudRemaining: 'left',
   hudUpcoming: 'incoming',
   combatSpeed: 'Combat speed',
+  instantSpeed: 'Instant: finish the wave right away',
   resume: 'Resume',
   pause: 'Pause',
   continueTier: (tier) => `Continue to tier ${tier}`,

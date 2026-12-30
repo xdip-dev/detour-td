@@ -35,7 +35,7 @@ function TowerIcon({ kind }: { kind: TowerKind }) {
   return <img className="tower-icon" src={towerSpriteUrl(kind)} alt="" draggable={false} />;
 }
 
-const SPEEDS: readonly CombatSpeed[] = [1, 2, 5, 10];
+const SPEEDS: readonly CombatSpeed[] = [1, 5, 10, 'instant'];
 
 const SEED_LIMIT = 60;
 const TOWER_KINDS: readonly TowerKind[] = ['long', 'dual', 'freeze', 'short'];
@@ -208,6 +208,10 @@ function Workbench({ seed, resumed, onGenerate, onResume, onTutorial }: Workbenc
   }, [world, saved]);
   useEffect(() => telemetry?.setPaused(paused), [paused]);
   useEffect(() => telemetry?.setSpeed(speed), [speed]);
+  // `instant` only lasts one wave: left on by mistake, it would play the next one out unseen.
+  useEffect(() => {
+    if (!waveInProgress) setSpeed((current) => current === 'instant' ? 10 : current);
+  }, [waveInProgress]);
 
   // Saved after every accepted command and wave, then wherever a wave stands when the page goes away.
   // Until something is played, the previous save stays. A defeat ends the run, and its save with it.
@@ -533,7 +537,8 @@ function Workbench({ seed, resumed, onGenerate, onResume, onTutorial }: Workbenc
               onSelect={inspect} />
             <WaveMenu stats={stats} waveInProgress={waveInProgress} />
             <div className="speed-controls" role="group" aria-label={t.combatSpeed}>
-              {SPEEDS.map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => setSpeed(value)}>×{value}</button>)}
+              {SPEEDS.map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => setSpeed(value)}
+                title={value === 'instant' ? t.instantSpeed : undefined} aria-label={value === 'instant' ? t.instantSpeed : undefined}>{value === 'instant' ? '>>' : `×${value}`}</button>)}
             </div>
             <button type="button" className="icon-btn pause" onClick={() => setPaused(!paused)} disabled={!waveInProgress}
               title={paused ? t.resume : t.pause} aria-label={paused ? t.resume : t.pause}>
